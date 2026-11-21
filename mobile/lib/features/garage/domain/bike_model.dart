@@ -88,6 +88,9 @@ class Bike {
     this.carburetorType,
     this.fuelTankCapacityLiters,
     this.fuelAverageKmPerLiter,
+    this.cityKmPerLiter,
+    this.highwayKmPerLiter,
+    this.offroadKmPerLiter,
     this.ridingTerrain,
     this.edition,
     this.imagePath,
@@ -169,6 +172,9 @@ class Bike {
       fuelTankCapacityLiters: tankCapacity,
       fuelAverageKmPerLiter:
           (json['fuelAverageKmPerLiter'] as num?)?.toDouble(),
+      cityKmPerLiter: (json['cityKmPerLiter'] as num?)?.toDouble(),
+      highwayKmPerLiter: (json['highwayKmPerLiter'] as num?)?.toDouble(),
+      offroadKmPerLiter: (json['offroadKmPerLiter'] as num?)?.toDouble(),
       ridingTerrain: (json['ridingTerrain'] as List<dynamic>?)
           ?.map((e) => e.toString())
           .toList(),
@@ -241,6 +247,33 @@ class Bike {
 
   /// User reported average fuel consumption in km per liter.
   final double? fuelAverageKmPerLiter;
+
+  /// Optional estimated city fuel efficiency in km per liter (falls back to [fuelAverageKmPerLiter]).
+  final double? cityKmPerLiter;
+
+  /// Optional estimated highway fuel efficiency in km per liter (falls back to [fuelAverageKmPerLiter]).
+  final double? highwayKmPerLiter;
+
+  /// Optional estimated off-road fuel efficiency in km per liter (falls back to [fuelAverageKmPerLiter]).
+  final double? offroadKmPerLiter;
+
+  /// Effective city efficiency in km/L (defaults to [fuelAverageKmPerLiter] when unset).
+  double? get effectiveCityKmPerLiter =>
+      (cityKmPerLiter != null && cityKmPerLiter! > 0)
+          ? cityKmPerLiter
+          : fuelAverageKmPerLiter;
+
+  /// Effective highway efficiency in km/L (defaults to [fuelAverageKmPerLiter] when unset).
+  double? get effectiveHighwayKmPerLiter =>
+      (highwayKmPerLiter != null && highwayKmPerLiter! > 0)
+          ? highwayKmPerLiter
+          : fuelAverageKmPerLiter;
+
+  /// Effective off-road efficiency in km/L (defaults to [fuelAverageKmPerLiter] when unset).
+  double? get effectiveOffroadKmPerLiter =>
+      (offroadKmPerLiter != null && offroadKmPerLiter! > 0)
+          ? offroadKmPerLiter
+          : fuelAverageKmPerLiter;
 
   /// Configured primary riding terrain types (e.g. City, Highway, Off-road, Mountain).
   final List<String>? ridingTerrain;
@@ -354,6 +387,10 @@ class Bike {
     String? carburetorType,
     double? fuelTankCapacityLiters,
     double? fuelAverageKmPerLiter,
+    double? cityKmPerLiter,
+    double? highwayKmPerLiter,
+    double? offroadKmPerLiter,
+    bool resetTerrainEfficiency = false,
     List<String>? ridingTerrain,
     String? edition,
     String? imagePath,
@@ -403,6 +440,15 @@ class Bike {
       fuelTankCapacityLiters: newTankCapacity,
       fuelAverageKmPerLiter:
           fuelAverageKmPerLiter ?? this.fuelAverageKmPerLiter,
+      cityKmPerLiter: resetTerrainEfficiency
+          ? null
+          : (cityKmPerLiter ?? this.cityKmPerLiter),
+      highwayKmPerLiter: resetTerrainEfficiency
+          ? null
+          : (highwayKmPerLiter ?? this.highwayKmPerLiter),
+      offroadKmPerLiter: resetTerrainEfficiency
+          ? null
+          : (offroadKmPerLiter ?? this.offroadKmPerLiter),
       ridingTerrain: ridingTerrain ?? this.ridingTerrain,
       edition: edition ?? this.edition,
       imagePath: imagePath ?? this.imagePath,
@@ -446,6 +492,9 @@ class Bike {
           carburetorType == other.carburetorType &&
           fuelTankCapacityLiters == other.fuelTankCapacityLiters &&
           fuelAverageKmPerLiter == other.fuelAverageKmPerLiter &&
+          cityKmPerLiter == other.cityKmPerLiter &&
+          highwayKmPerLiter == other.highwayKmPerLiter &&
+          offroadKmPerLiter == other.offroadKmPerLiter &&
           listEquals(ridingTerrain, other.ridingTerrain) &&
           edition == other.edition &&
           imagePath == other.imagePath &&
@@ -476,6 +525,9 @@ class Bike {
         carburetorType,
         fuelTankCapacityLiters,
         fuelAverageKmPerLiter,
+        cityKmPerLiter,
+        highwayKmPerLiter,
+        offroadKmPerLiter,
         ridingTerrain == null ? null : Object.hashAll(ridingTerrain!),
         edition,
         imagePath,
@@ -511,6 +563,9 @@ class Bike {
         'carburetorType': carburetorType,
         'fuelTankCapacityLiters': fuelTankCapacityLiters,
         'fuelAverageKmPerLiter': fuelAverageKmPerLiter,
+        'cityKmPerLiter': cityKmPerLiter,
+        'highwayKmPerLiter': highwayKmPerLiter,
+        'offroadKmPerLiter': offroadKmPerLiter,
         'ridingTerrain': ridingTerrain,
         'edition': edition,
         'imagePath': imagePath,

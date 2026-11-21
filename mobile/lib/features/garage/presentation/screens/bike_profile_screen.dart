@@ -42,11 +42,265 @@ class _BikeProfileScreenState extends State<BikeProfileScreen> {
   final ActiveBikeController _bikeController = ActiveBikeController.instance;
 
   List<MaintenanceItem> _maintenanceItems = [];
+  final TextEditingController _cityKmplController = TextEditingController();
+  final TextEditingController _highwayKmplController = TextEditingController();
+  final TextEditingController _offroadKmplController = TextEditingController();
+  final FocusNode _cityFocusNode = FocusNode();
+  final FocusNode _highwayFocusNode = FocusNode();
+  final FocusNode _offroadFocusNode = FocusNode();
+
+  bool _cityDirty = false;
+  bool _highwayDirty = false;
+  bool _offroadDirty = false;
+
+  String? _cityError;
+  String? _highwayError;
+  String? _offroadError;
+
+  String? _lastSyncedBikeId;
+  double? _lastSyncedCityEffective;
+  double? _lastSyncedHighwayEffective;
+  double? _lastSyncedOffroadEffective;
+
+  /// Matches a single unsigned integer or decimal number (digits and at most one dot).
+  static final RegExp _singleNumberPattern = RegExp(r'^\d+(\.\d+)?$');
+
+  /// Grey helper caption shown beneath the terrain efficiency fields when there is no error.
+  static const String terrainKmplHelperText = 'Single number, e.g. 38';
+
+  /// Error message shown on submit/blur when input is empty or not a single number (e.g. `40-45`).
+  static const String terrainKmplFormatError = 'Enter one number, e.g. 38';
+
+  /// Error message shown on submit/blur when a number is outside `1..100` km/L.
+  static const String terrainKmplRangeError = 'Use 1 to 100 km/L';
 
   @override
   void initState() {
     super.initState();
+    _cityFocusNode.addListener(_onCityFocusChanged);
+    _highwayFocusNode.addListener(_onHighwayFocusChanged);
+    _offroadFocusNode.addListener(_onOffroadFocusChanged);
     _loadMaintenanceItems();
+  }
+
+  @override
+  void dispose() {
+    _cityFocusNode.removeListener(_onCityFocusChanged);
+    _highwayFocusNode.removeListener(_onHighwayFocusChanged);
+    _offroadFocusNode.removeListener(_onOffroadFocusChanged);
+    _cityFocusNode.dispose();
+    _highwayFocusNode.dispose();
+    _offroadFocusNode.dispose();
+    _cityKmplController.dispose();
+    _highwayKmplController.dispose();
+    _offroadKmplController.dispose();
+    super.dispose();
+  }
+
+  void _onCityFocusChanged() {
+    if (!_cityFocusNode.hasFocus) {
+      _commitTerrainKmpl(PostRideReport.terrainCity);
+    }
+  }
+
+  void _onHighwayFocusChanged() {
+    if (!_highwayFocusNode.hasFocus) {
+      _commitTerrainKmpl(PostRideReport.terrainHighway);
+    }
+  }
+
+  void _onOffroadFocusChanged() {
+    if (!_offroadFocusNode.hasFocus) {
+      _commitTerrainKmpl(PostRideReport.terrainOffroad);
+    }
+  }
+
+  String _formatKmplValue(double? value) {
+    if (value == null || value <= 0) return '';
+    return value == value.roundToDouble()
+        ? value.toStringAsFixed(0)
+        : value.toStringAsFixed(1);
+  }
+
+  /// Syncs each controller individually from [bike] only when that field is not
+  /// focused, not dirty, and not holding an invalid input awaiting correction.
+  void _syncTerrainControllers(Bike bike) {
+    final bikeChanged = _lastSyncedBikeId != bike.id;
+    _lastSyncedBikeId = bike.id;
+
+    final cityEff = bike.effectiveCityKmPerLiter;
+    if (!_cityFocusNode.hasFocus &&
+        !_cityDirty &&
+        _cityError == null &&
+        (bikeChanged || _lastSyncedCityEffective != cityEff)) {
+      _lastSyncedCityEffective = cityEff;
+      _cityKmplController.text = _formatKmplValue(cityEff);
+    }
+
+    final highwayEff = bike.effectiveHighwayKmPerLiter;
+    if (!_highwayFocusNode.hasFocus &&
+        !_highwayDirty &&
+        _highwayError == null &&
+        (bikeChanged || _lastSyncedHighwayEffective != highwayEff)) {
+      _lastSyncedHighwayEffective = highwayEff;
+      _highwayKmplController.text = _formatKmplValue(highwayEff);
+    }
+
+    final offroadEff = bike.effectiveOffroadKmPerLiter;
+    if (!_offroadFocusNode.hasFocus &&
+        !_offroadDirty &&
+        _offroadError == null &&
+        (bikeChanged || _lastSyncedOffroadEffective != offroadEff)) {
+      _lastSyncedOffroadEffective = offroadEff;
+      _offroadKmplController.text = _formatKmplValue(offroadEff);
+    }
+  }
+
+  /// Records typing progress without validating or saving per keystroke.
+  /// Clears any previous error on the edited field while the user is typing.
+  void _onTerrainKmplChanged(String terrainKey, String rawValue) {
+    switch (terrainKey) {
+      case PostRideReport.terrainCity:
+        _cityDirty = true;
+        if (_cityError != null) {
+          setState(() => _cityError = null);
+        }
+        break;
+      case PostRideReport.terrainHighway:
+        _highwayDirty = true;
+        if (_highwayError != null) {
+          setState(() => _highwayError = null);
+        }
+        break;
+      case PostRideReport.terrainOffroad:
+        _offroadDirty = true;
+        if (_offroadError != null) {
+          setState(() => _offroadError = null);
+        }
+        break;
+    }
+  }
+
+  /// Validates and saves a terrain km/L field on submit or focus loss only.
+  /// Invalid input keeps what the user typed, displays the error, and does not save.
+  void _commitTerrainKmpl(String terrainKey) {
+    final bike = _resolveCurrentBike();
+    if (bike == null) return;
+
+    final TextEditingController controller;
+    switch (terrainKey) {
+      case PostRideReport.terrainCity:
+        controller = _cityKmplController;
+        break;
+      case PostRideReport.terrainHighway:
+        controller = _highwayKmplController;
+        break;
+      case PostRideReport.terrainOffroad:
+        controller = _offroadKmplController;
+        break;
+      default:
+        return;
+    }
+
+    final trimmed = controller.text.trim();
+    if (trimmed.isEmpty || !_singleNumberPattern.hasMatch(trimmed)) {
+      _setTerrainFieldError(terrainKey, terrainKmplFormatError);
+      return;
+    }
+
+    final parsed = double.tryParse(trimmed);
+    if (parsed == null) {
+      _setTerrainFieldError(terrainKey, terrainKmplFormatError);
+      return;
+    }
+
+    if (!FuelEstimator.isValidKmPerLiter(parsed)) {
+      _setTerrainFieldError(terrainKey, terrainKmplRangeError);
+      return;
+    }
+
+    final formatted = _formatKmplValue(parsed);
+    if (controller.text != formatted) {
+      controller.value = TextEditingValue(
+        text: formatted,
+        selection: TextSelection.collapsed(offset: formatted.length),
+      );
+    }
+
+    final Bike updated;
+    switch (terrainKey) {
+      case PostRideReport.terrainCity:
+        _cityDirty = false;
+        _cityError = null;
+        _lastSyncedCityEffective = parsed;
+        updated = bike.copyWith(cityKmPerLiter: parsed);
+        break;
+      case PostRideReport.terrainHighway:
+        _highwayDirty = false;
+        _highwayError = null;
+        _lastSyncedHighwayEffective = parsed;
+        updated = bike.copyWith(highwayKmPerLiter: parsed);
+        break;
+      case PostRideReport.terrainOffroad:
+        _offroadDirty = false;
+        _offroadError = null;
+        _lastSyncedOffroadEffective = parsed;
+        updated = bike.copyWith(offroadKmPerLiter: parsed);
+        break;
+      default:
+        return;
+    }
+
+    if (mounted) {
+      setState(() {});
+    }
+    _bikeController.updateBike(updated);
+  }
+
+  void _setTerrainFieldError(String terrainKey, String error) {
+    switch (terrainKey) {
+      case PostRideReport.terrainCity:
+        _cityError = error;
+        break;
+      case PostRideReport.terrainHighway:
+        _highwayError = error;
+        break;
+      case PostRideReport.terrainOffroad:
+        _offroadError = error;
+        break;
+    }
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _resetTerrainKmplToSingle(Bike bike) {
+    _cityDirty = false;
+    _highwayDirty = false;
+    _offroadDirty = false;
+    _cityError = null;
+    _highwayError = null;
+    _offroadError = null;
+
+    final updated = bike.copyWith(resetTerrainEfficiency: true);
+    final singleFormatted = _formatKmplValue(updated.fuelAverageKmPerLiter);
+    _lastSyncedBikeId = updated.id;
+    _lastSyncedCityEffective = updated.effectiveCityKmPerLiter;
+    _lastSyncedHighwayEffective = updated.effectiveHighwayKmPerLiter;
+    _lastSyncedOffroadEffective = updated.effectiveOffroadKmPerLiter;
+
+    _cityKmplController.text = singleFormatted;
+    _highwayKmplController.text = singleFormatted;
+    _offroadKmplController.text = singleFormatted;
+
+    _cityFocusNode.unfocus();
+    _highwayFocusNode.unfocus();
+    _offroadFocusNode.unfocus();
+
+    if (mounted) {
+      setState(() {});
+    }
+    _bikeController.updateBike(updated);
   }
 
   Future<void> _loadMaintenanceItems() async {
@@ -239,7 +493,11 @@ class _BikeProfileScreenState extends State<BikeProfileScreen> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([_bikeController, FuelTrackerService.instance]),
+      listenable: Listenable.merge([
+        _bikeController,
+        FuelTrackerService.instance,
+        PostRideReportController.instance,
+      ]),
       builder: (context, _) {
         final bike = _resolveCurrentBike();
         if (bike == null) {
@@ -385,7 +643,10 @@ class _BikeProfileScreenState extends State<BikeProfileScreen> {
   Widget _buildHeader(bool isActive) {
     return CampAppBar(
       leading: CampAppBarLeading.back,
-      onLeadingPressed: () => Navigator.of(context).pop(),
+      onLeadingPressed: () {
+        FocusScope.of(context).unfocus();
+        Navigator.of(context).pop();
+      },
       actionWidget: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6.5),
         decoration: BoxDecoration(
@@ -602,7 +863,7 @@ class _BikeProfileScreenState extends State<BikeProfileScreen> {
         : 'Not set';
     final tankSubtitle = tankCapacity != null
         ? (range != null
-            ? 'about ${range.round()} km range'
+            ? 'Approx. ${range.round()} km range'
             : (liters != null
                 ? 'Tap to log refill'
                 : '${(tankCapacity * 0.264172).toStringAsFixed(1)} gal cap'))
@@ -1196,6 +1457,7 @@ class _BikeProfileScreenState extends State<BikeProfileScreen> {
 
   // ── 5. Riding Profile Card ────────────────────────────────────────────────
   Widget _buildRidingProfileCard(Bike bike) {
+    _syncTerrainControllers(bike);
     const allTerrains = ['City', 'Highway', 'Off-road', 'Mountain'];
     final configured = bike.ridingTerrain ?? const ['City', 'Highway', 'Off-road'];
 
@@ -1295,8 +1557,174 @@ class _BikeProfileScreenState extends State<BikeProfileScreen> {
               }
             }).toList(),
           ),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  'Estimated Efficiency by Terrain (km/L):',
+                  style: GoogleFonts.manrope(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.darkCharcoal,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                key: const ValueKey('reset_terrain_kmpl_button'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _resetTerrainKmplToSingle(bike),
+                child: Text(
+                  'Reset to single value',
+                  style: GoogleFonts.manrope(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.tacticalOrangeDark,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: _buildTerrainKmplField(
+                  fieldKey: const ValueKey('active_rig_city_kmpl_field'),
+                  label: 'City (km/L)',
+                  controller: _cityKmplController,
+                  focusNode: _cityFocusNode,
+                  placeholder: _formatKmplValue(bike.fuelAverageKmPerLiter),
+                  hasError: _cityError != null,
+                  onChanged: (v) =>
+                      _onTerrainKmplChanged(PostRideReport.terrainCity, v),
+                  onSubmitted: (_) =>
+                      _commitTerrainKmpl(PostRideReport.terrainCity),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildTerrainKmplField(
+                  fieldKey: const ValueKey('active_rig_highway_kmpl_field'),
+                  label: 'Highway (km/L)',
+                  controller: _highwayKmplController,
+                  focusNode: _highwayFocusNode,
+                  placeholder: _formatKmplValue(bike.fuelAverageKmPerLiter),
+                  hasError: _highwayError != null,
+                  onChanged: (v) =>
+                      _onTerrainKmplChanged(PostRideReport.terrainHighway, v),
+                  onSubmitted: (_) =>
+                      _commitTerrainKmpl(PostRideReport.terrainHighway),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildTerrainKmplField(
+                  fieldKey: const ValueKey('active_rig_offroad_kmpl_field'),
+                  label: 'Off-road (km/L)',
+                  controller: _offroadKmplController,
+                  focusNode: _offroadFocusNode,
+                  placeholder: _formatKmplValue(bike.fuelAverageKmPerLiter),
+                  hasError: _offroadError != null,
+                  onChanged: (v) =>
+                      _onTerrainKmplChanged(PostRideReport.terrainOffroad, v),
+                  onSubmitted: (_) =>
+                      _commitTerrainKmpl(PostRideReport.terrainOffroad),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if ((_cityError ?? _highwayError ?? _offroadError) != null)
+            Text(
+              (_cityError ?? _highwayError ?? _offroadError)!,
+              style: GoogleFonts.manrope(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.alertRed,
+              ),
+            )
+          else
+            Text(
+              terrainKmplHelperText,
+              style: GoogleFonts.manrope(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: AppColors.mutedText,
+              ),
+            ),
+          if (FuelEstimator.hasUnlabelledRidesSinceFuelSet(bike)) ...[
+            const SizedBox(height: 8),
+            Text(
+              FuelEstimator.unlabelledRideHint,
+              style: GoogleFonts.manrope(
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: AppColors.mutedText,
+              ),
+            ),
+          ],
         ],
       ),
+    );
+  }
+
+  Widget _buildTerrainKmplField({
+    required Key fieldKey,
+    required String label,
+    required TextEditingController controller,
+    required FocusNode focusNode,
+    required String placeholder,
+    required bool hasError,
+    required ValueChanged<String> onChanged,
+    required ValueChanged<String> onSubmitted,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: GoogleFonts.manrope(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w700,
+            color: hasError ? AppColors.alertRed : AppColors.mutedText,
+          ),
+        ),
+        const SizedBox(height: 4),
+        InsetTile(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+          borderRadius: 10,
+          child: TextField(
+            key: fieldKey,
+            controller: controller,
+            focusNode: focusNode,
+            keyboardType: const TextInputType.numberWithOptions(
+              decimal: true,
+              signed: false,
+            ),
+            textInputAction: TextInputAction.done,
+            style: GoogleFonts.manrope(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: AppColors.darkCharcoal,
+            ),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: placeholder.isNotEmpty ? placeholder : 'e.g. 38',
+              hintStyle: GoogleFonts.manrope(
+                fontSize: 12,
+                color: AppColors.mutedLight,
+              ),
+              border: InputBorder.none,
+            ),
+            onChanged: onChanged,
+            onSubmitted: onSubmitted,
+            onTapOutside: (_) => focusNode.unfocus(),
+          ),
+        ),
+      ],
     );
   }
 

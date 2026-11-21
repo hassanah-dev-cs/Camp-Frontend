@@ -369,13 +369,17 @@ class PositionStreamCoordinator {
     // consumer requests it (unless the 15 s watchdog disabled fgNotif for recovery).
     final bool effectiveHighAccuracy =
         _leases.values.any((l) => l.highAccuracy);
-    if (!effectiveHighAccuracy) {
-      _trackingWatchdogAttempt = 0;
-      _forceDisableFgNotifInSession = false;
-      _setHasNoLocationUpdates(false);
-    }
-    final bool effectiveFgNotif = !_forceDisableFgNotifInSession &&
+    final bool anyLeaseRequestsFgNotif =
         _leases.values.any((l) => l.enableForegroundNotification);
+    if (!effectiveHighAccuracy || !anyLeaseRequestsFgNotif) {
+      if (!effectiveHighAccuracy) {
+        _trackingWatchdogAttempt = 0;
+        _setHasNoLocationUpdates(false);
+      }
+      _forceDisableFgNotifInSession = false;
+    }
+    final bool effectiveFgNotif =
+        !_forceDisableFgNotifInSession && anyLeaseRequestsFgNotif;
     final bool effectiveForceLocMgr = effectiveHighAccuracy
         ? _leases.values
             .where((l) => l.highAccuracy)
@@ -428,7 +432,30 @@ class PositionStreamCoordinator {
       settings: effectiveSettings,
     );
 
-    final upstreamStream = openUpstream(effectiveSettings);
+    final Stream<PositionData> upstreamStream;
+    try {
+      upstreamStream = openUpstream(effectiveSettings);
+    } catch (err, st) {
+      _emitLog(
+        action: 'error',
+        owner: 'native',
+        mode: mode,
+        settings: effectiveSettings,
+        detail: 'error=$err',
+      );
+      for (final lease in List<_StreamLease>.of(_leases.values)) {
+        if (!lease.controller.isClosed) {
+          lease.controller.addError(err, st);
+        }
+      }
+      if (effectiveFgNotif && !_forceDisableFgNotifInSession) {
+        _forceDisableFgNotifInSession = true;
+        _forceUpstreamRestart = true;
+        _scheduleReconcile();
+      }
+      return;
+    }
+
     _upstreamSub = upstreamStream.listen(
       (pos) {
         if (sessionToken != _upstreamSessionToken) return;
@@ -437,7 +464,6 @@ class PositionStreamCoordinator {
           _watchdogTimer?.cancel();
           _watchdogTimer = null;
           _trackingWatchdogAttempt = 0;
-          _forceDisableFgNotifInSession = false;
           _setHasNoLocationUpdates(false);
           final int rawDelayMs = _upstreamStartedAt != null
               ? _now().difference(_upstreamStartedAt!).inMilliseconds
@@ -468,6 +494,13 @@ class PositionStreamCoordinator {
           if (!lease.controller.isClosed) {
             lease.controller.addError(err, st);
           }
+        }
+        // If the foreground service fails to start, fall back immediately to
+        // tracking without the foreground notification so the tracker never goes silent.
+        if (effectiveFgNotif && !_forceDisableFgNotifInSession) {
+          _forceDisableFgNotifInSession = true;
+          _forceUpstreamRestart = true;
+          _scheduleReconcile();
         }
       },
       onDone: () {
@@ -599,6 +632,33 @@ class PositionStreamCoordinator {
               (b.foregroundNotificationConfig != null);
     }
     return true;
+  }
+
+  /// Resets the no-fix watchdog and clears any stale [hasNoLocationUpdates]
+  /// flag when the application resumes from background or screen lock.
+  void resetWatchdogOnResume() {
+    _watchdogTimer?.cancel();
+    _watchdogTimer = null;
+    _trackingWatchdogAttempt = 0;
+    _setHasNoLocationUpdates(false);
+
+    final settings = _activeSettings;
+    final highAccuracy = _activeHighAccuracy;
+    if (_upstreamSub != null &&
+        settings != null &&
+        highAccuracy != null &&
+        !_hasReceivedUpstreamFixInSession) {
+      final sessionToken = _upstreamSessionToken;
+      _upstreamStartedAt = _now();
+      _watchdogTimer = Timer(
+        watchdogTimeout,
+        () => _handleWatchdogTimeout(
+          sessionToken: sessionToken,
+          effectiveHighAccuracy: highAccuracy,
+          effectiveSettings: settings,
+        ),
+      );
+    }
   }
 
   /// Cancels any active upstream subscription and clears state (for tests).
@@ -763,7 +823,13 @@ class GeolocatorLocationService implements LocationService {
             ? const ForegroundNotificationConfig(
                 notificationTitle: 'CAMP Ride Tracking',
                 notificationText: 'CAMP is tracking this ride',
+                notificationChannelName: 'CAMP Ride Tracking',
+                notificationIcon: AndroidResource(
+                  name: 'ic_launcher',
+                  defType: 'mipmap',
+                ),
                 enableWakeLock: true,
+                setOngoing: true,
               )
             : null,
       );

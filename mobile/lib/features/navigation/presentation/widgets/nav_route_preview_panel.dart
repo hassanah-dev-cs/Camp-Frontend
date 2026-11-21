@@ -28,7 +28,8 @@ class NavRoutePreviewPanel extends StatelessWidget {
     // an initial preview fix or routing, and "Location unavailable" only on real failures.
     final String durationText;
     if (error != null ||
-        (controller.latestGoodPosition == null &&
+        (controller.customOrigin == null &&
+            controller.latestGoodPosition == null &&
             !controller.isAcquiringPreviewLocation &&
             !isCalc)) {
       durationText = 'Location unavailable';
@@ -148,7 +149,8 @@ class NavRoutePreviewPanel extends StatelessWidget {
                         children: [
                           Expanded(
                             child: Text(
-                              controller.currentLocationName,
+                              controller.customOrigin?.name ??
+                                  controller.currentLocationName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(

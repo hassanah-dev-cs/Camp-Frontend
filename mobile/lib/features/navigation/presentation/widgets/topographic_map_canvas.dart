@@ -4,20 +4,22 @@ import 'package:latlong2/latlong.dart';
 
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_theme.dart';
+import '../../controllers/navigation_controller.dart';
 import '../../domain/roadside_map_models.dart';
 
 class TopographicMapCanvas extends StatefulWidget {
 
   const TopographicMapCanvas({
     super.key,
+    this.navigationController,
+    this.riderLocation,
+    this.tileProvider,
     this.onOpenGoogleMaps,
     this.onToggle3D,
     this.onToggleLayers,
     this.onRecenter,
     this.selectedFilter = 'all',
     this.userRole = 'driver',
-    this.initialCenter,
-    this.locationName,
     this.mechanics = const [],
     this.strandedIncidents = const [],
     this.supplyCaches = const [],
@@ -27,17 +29,23 @@ class TopographicMapCanvas extends StatefulWidget {
     this.onMechanicTapped,
     this.onIncidentTapped,
     this.onSupplyCacheTapped,
-    this.onLocationChanged,
-    this.onLocationNameChanged,
   });
+
+  /// Shared navigation controller providing synchronized camera center/zoom.
+  final NavigationController? navigationController;
+
+  /// Verified rider GPS coordinate, or null when permission is denied or GPS is off.
+  final LatLng? riderLocation;
+
+  /// Optional tile provider override (used in tests to prevent network tile fetches).
+  final TileProvider? tileProvider;
+
   final VoidCallback? onOpenGoogleMaps;
   final VoidCallback? onToggle3D;
   final VoidCallback? onToggleLayers;
   final VoidCallback? onRecenter;
   final String? selectedFilter;
   final String userRole; // 'driver' or 'mechanic'
-  final LatLng? initialCenter;
-  final String? locationName;
   final List<RoadsideMechanic> mechanics;
   final List<StrandedIncident> strandedIncidents;
   final List<RoadsideSupplyCache> supplyCaches;
@@ -47,8 +55,6 @@ class TopographicMapCanvas extends StatefulWidget {
   final ValueChanged<RoadsideMechanic>? onMechanicTapped;
   final ValueChanged<StrandedIncident>? onIncidentTapped;
   final ValueChanged<RoadsideSupplyCache>? onSupplyCacheTapped;
-  final ValueChanged<LatLng>? onLocationChanged;
-  final ValueChanged<String>? onLocationNameChanged;
 
   @override
   State<TopographicMapCanvas> createState() => _TopographicMapCanvasState();
@@ -92,12 +98,14 @@ class _TopographicMapCanvasState extends State<TopographicMapCanvas>
     }
   }
 
-  late LatLng _centerCoord;
-  late String _locationTitle;
+  late NavigationController _navController;
+  bool _isSyncingCamera = false;
 
   @override
   void initState() {
     super.initState();
+    _navController = widget.navigationController ?? NavigationController.instance;
+    _navController.addListener(_syncMapToSharedCamera);
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1500),
@@ -106,9 +114,6 @@ class _TopographicMapCanvasState extends State<TopographicMapCanvas>
     _pulseAnimation = Tween<double>(begin: 0.85, end: 1.35).animate(
       CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
     );
-
-    _centerCoord = widget.initialCenter ?? const LatLng(31.5204, 74.3587);
-    _locationTitle = widget.locationName ?? '';
   }
 
   @override
@@ -126,68 +131,96 @@ class _TopographicMapCanvasState extends State<TopographicMapCanvas>
   void didUpdateWidget(covariant TopographicMapCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    if (widget.initialCenter != null &&
-        (widget.initialCenter != oldWidget.initialCenter ||
-            widget.initialCenter != _centerCoord)) {
-      setState(() {
-        _centerCoord = widget.initialCenter!;
-        if (widget.locationName != null) {
-          _locationTitle = widget.locationName!;
-        }
-      });
-      if (_isMapReady) {
-        try {
-          _mapController.move(_centerCoord, 12.5);
-        } catch (_) {}
-      }
-    } else if (widget.locationName != null &&
-        widget.locationName != oldWidget.locationName) {
-      setState(() {
-        _locationTitle = widget.locationName!;
-      });
+    if (widget.navigationController != oldWidget.navigationController) {
+      _navController.removeListener(_syncMapToSharedCamera);
+      _navController =
+          widget.navigationController ?? NavigationController.instance;
+      _navController.addListener(_syncMapToSharedCamera);
     }
 
-    // Focus on selected incident or mechanic if changed
+    // Focus on selected incident or mechanic when changed.
     if (widget.selectedIncident != null &&
         widget.selectedIncident != oldWidget.selectedIncident) {
       if (_isMapReady) {
         try {
-          _mapController.move(widget.selectedIncident!.location, 13.5);
+          _mapController.move(
+            widget.selectedIncident!.location,
+            NavigationController.defaultMapZoom,
+          );
         } catch (_) {}
       }
-    } else if (widget.selectedMechanic != null &&
+      return;
+    }
+    if (widget.selectedMechanic != null &&
         widget.selectedMechanic != oldWidget.selectedMechanic) {
       if (_isMapReady) {
         try {
-          _mapController.move(widget.selectedMechanic!.location, 13.5);
+          _mapController.move(
+            widget.selectedMechanic!.location,
+            NavigationController.defaultMapZoom,
+          );
         } catch (_) {}
       }
+      return;
     }
+
+    _syncMapToSharedCamera();
   }
 
   @override
   void dispose() {
+    _navController.removeListener(_syncMapToSharedCamera);
     _pulseController.dispose();
     _mapController.dispose();
     super.dispose();
   }
 
-  void _handleMapTap(LatLng tappedPoint) {
-    setState(() {
-      _centerCoord = tappedPoint;
-      _locationTitle =
-          'Waypoint (${tappedPoint.latitude.toStringAsFixed(3)}°, ${tappedPoint.longitude.toStringAsFixed(3)}°)';
-    });
-
-    widget.onLocationChanged?.call(tappedPoint);
-    widget.onLocationNameChanged?.call(_locationTitle);
+  /// Aligns this map viewport to [NavigationController]'s shared camera when
+  /// the user has panned/zoomed on the Maps screen and returned here.
+  void _syncMapToSharedCamera() {
+    if (!mounted || !_isMapReady || _isSyncingCamera) return;
+    final targetCenter = _navController.sharedCameraCenter;
+    final targetZoom = _navController.sharedCameraZoom;
+    try {
+      final currentCenter = _mapController.camera.center;
+      final currentZoom = _mapController.camera.zoom;
+      final sameLat =
+          (currentCenter.latitude - targetCenter.latitude).abs() < 1e-6;
+      final sameLng =
+          (currentCenter.longitude - targetCenter.longitude).abs() < 1e-6;
+      final sameZoom = (currentZoom - targetZoom).abs() < 1e-3;
+      if (sameLat && sameLng && sameZoom) return;
+      _isSyncingCamera = true;
+      _mapController.move(targetCenter, targetZoom);
+    } catch (_) {
+    } finally {
+      _isSyncingCamera = false;
+    }
   }
 
   void _recenterMap() {
-    if (!_isMapReady) return;
-    try {
-      _mapController.move(_centerCoord, 12.5);
-    } catch (_) {}
+    final target = widget.riderLocation;
+    if (target == null) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Location unavailable. Turn on GPS to recenter.'),
+          backgroundColor: AppColors.darkCharcoal,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    _navController.recenterMap();
+    _navController.updateCameraState(
+      target,
+      NavigationController.defaultMapZoom,
+    );
+    if (_isMapReady) {
+      try {
+        _mapController.move(target, NavigationController.defaultMapZoom);
+      } catch (_) {}
+    }
     widget.onRecenter?.call();
   }
 
@@ -260,90 +293,92 @@ class _TopographicMapCanvasState extends State<TopographicMapCanvas>
   Widget build(BuildContext context) {
     final markers = <Marker>[];
 
-    // 1. User Location Pin (Expedition Base / Driver GPS)
-    markers.add(
-      Marker(
-        point: _centerCoord,
-        width: 170,
-        height: 54,
-        alignment: Alignment.center,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: AppColors.darkCharcoal,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: AppColors.tacticalOrange,
-                  width: 1.5,
+    // 1. Real Rider Location Pin (only shown when GPS permission & fix exist)
+    if (widget.riderLocation != null) {
+      markers.add(
+        Marker(
+          point: widget.riderLocation!,
+          width: 170,
+          height: 54,
+          alignment: Alignment.center,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppColors.darkCharcoal,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: AppColors.tacticalOrange,
+                    width: 1.5,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.5),
+                      blurRadius: 6,
+                    ),
+                  ],
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.5),
-                    blurRadius: 6,
-                  ),
-                ],
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.my_location_rounded,
-                    color: AppColors.tacticalOrange,
-                    size: 11,
-                  ),
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: Text(
-                      widget.userRole == 'driver'
-                          ? 'MY VEHICLE LOCATION'
-                          : 'RESCUE UNIT BASE',
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTextStyles.overline.copyWith(
-                        color: Colors.white,
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.5,
-                      ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.my_location_rounded,
+                      color: AppColors.tacticalOrange,
+                      size: 11,
                     ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 2),
-            AnimatedBuilder(
-              animation: _pulseAnimation,
-              builder: (context, child) {
-                return Container(
-                  width: 15,
-                  height: 15,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: AppColors.tacticalOrange,
-                    border: Border.all(
-                      color: Colors.white,
-                      width: 2.5,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.tacticalOrange.withValues(
-                          alpha:
-                              (0.8 * _pulseAnimation.value).clamp(0.0, 1.0),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        widget.userRole == 'driver'
+                            ? 'MY VEHICLE LOCATION'
+                            : 'RESCUE UNIT BASE',
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyles.overline.copyWith(
+                          color: Colors.white,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.5,
                         ),
-                        blurRadius: 10 * _pulseAnimation.value,
-                        spreadRadius: 2,
                       ),
-                    ],
-                  ),
-                );
-              },
-            ),
-          ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 2),
+              AnimatedBuilder(
+                animation: _pulseAnimation,
+                builder: (context, child) {
+                  return Container(
+                    width: 15,
+                    height: 15,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AppColors.tacticalOrange,
+                      border: Border.all(
+                        color: Colors.white,
+                        width: 2.5,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppColors.tacticalOrange.withValues(
+                            alpha:
+                                (0.8 * _pulseAnimation.value).clamp(0.0, 1.0),
+                          ),
+                          blurRadius: 10 * _pulseAnimation.value,
+                          spreadRadius: 2,
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
         ),
-      ),
-    );
+      );
+    }
 
     // 2. Active Stranded Drivers (SOS Beacons)
     if (_shouldShowStranded()) {
@@ -630,14 +665,21 @@ class _TopographicMapCanvasState extends State<TopographicMapCanvas>
               child: FlutterMap(
                 mapController: _mapController,
                 options: MapOptions(
-                  initialCenter: _centerCoord,
-                  initialZoom: 12.5,
+                  initialCenter: _navController.sharedCameraCenter,
+                  initialZoom: _navController.sharedCameraZoom,
                   minZoom: 4.0,
                   maxZoom: 18.0,
                   backgroundColor: _mapDarkBg,
-                  onTap: (tapPosition, point) => _handleMapTap(point),
                   onMapReady: () {
                     _isMapReady = true;
+                  },
+                  onPositionChanged: (pos, hasGesture) {
+                    if (_isSyncingCamera) return;
+                    _navController.updateCameraState(
+                      pos.center,
+                      pos.zoom,
+                      fromUserGesture: hasGesture,
+                    );
                   },
                   interactionOptions: const InteractionOptions(
                     flags: InteractiveFlag.all,
@@ -647,6 +689,7 @@ class _TopographicMapCanvasState extends State<TopographicMapCanvas>
                   // Official OpenStreetMap TileLayer (OSM Standard / OpenTopoMap / OSM Humanitarian)
                   TileLayer(
                     urlTemplate: _currentTileUrl,
+                    tileProvider: widget.tileProvider,
                     subdomains: const ['a', 'b', 'c'],
                     userAgentPackageName: 'com.camp.mobile',
                     maxNativeZoom: 19,

@@ -74,6 +74,14 @@ class FuelTrackerService extends ChangeNotifier with WidgetsBindingObserver {
   /// foreground notification or marks the ride as having no location updates.
   static const Duration watchdogTimeout = Duration(seconds: 15);
 
+  /// Short explanation shown for why CAMP requests notification permission on ride start.
+  static const String notificationPermissionRationale =
+      'Shows a notification so Android keeps tracking with the screen locked.';
+
+  /// Honest status line displayed when notification permission is denied during a ride.
+  static const String notificationOffWarning =
+      'Notification is off — Android may pause tracking in the background.';
+
   bool _isRiding = false;
   double _rideDistanceKm = 0.0;
   double _appliedToOdometerKm = 0.0;
@@ -84,6 +92,8 @@ class FuelTrackerService extends ChangeNotifier with WidgetsBindingObserver {
   String? _locationErrorMessage;
   bool _hasShownLowFuelNotification = false;
   bool _hasRequestedNotificationPermission = false;
+  bool _notificationPermissionGranted = true;
+  bool _subscribedWithFgNotif = false;
   bool _hasUnsavedChanges = false;
 
   /// Tracks completed reports' applied odometer distances and pre-ride floors
@@ -112,8 +122,13 @@ class FuelTrackerService extends ChangeNotifier with WidgetsBindingObserver {
   String? get routeTitle => _routeTitle;
   String? get locationErrorMessage => _locationErrorMessage;
   bool get hasShownLowFuelNotification => _hasShownLowFuelNotification;
-  bool get notificationPermissionGranted =>
-      _notificationService.notificationPermissionGranted;
+  bool get notificationPermissionGranted => _notificationPermissionGranted;
+
+  /// Non-null while a ride is active and notification permission was denied.
+  String? get notificationWarningMessage =>
+      (_isRiding && !_notificationPermissionGranted)
+          ? notificationOffWarning
+          : null;
 
   /// Returns the odometer distance in kilometers that was applied for [report].
   double appliedOdometerKmForReport(PostRideReport report) {
@@ -176,6 +191,8 @@ class FuelTrackerService extends ChangeNotifier with WidgetsBindingObserver {
     _locationErrorMessage = null;
     _hasShownLowFuelNotification = false;
     _hasRequestedNotificationPermission = false;
+    _notificationPermissionGranted = true;
+    _subscribedWithFgNotif = false;
     _hasUnsavedChanges = false;
     _lastAcceptedPosition = null;
     _finishedReportRecords.clear();
@@ -224,11 +241,15 @@ class FuelTrackerService extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
 
-    if (!_hasRequestedNotificationPermission) {
+    if (!_hasRequestedNotificationPermission ||
+        !_notificationPermissionGranted) {
       _hasRequestedNotificationPermission = true;
       try {
-        await _notificationService.requestPermission();
-      } catch (_) {}
+        _notificationPermissionGranted =
+            await _notificationService.requestPermission();
+      } catch (_) {
+        _notificationPermissionGranted = false;
+      }
     }
 
     final bike = _bikeController.activeBike;
@@ -385,6 +406,8 @@ class FuelTrackerService extends ChangeNotifier with WidgetsBindingObserver {
       routeTitle: title,
       terrainTags: const [],
       source: 'tracked',
+      trackedDistanceKm: double.parse(appliedKm.toStringAsFixed(2)),
+      preRideOdometerKm: preRideOdo,
       createdAt: DateTime.now().toUtc(),
       updatedAt: DateTime.now().toUtc(),
     );
@@ -425,11 +448,15 @@ class FuelTrackerService extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
 
-    if (!_hasRequestedNotificationPermission) {
+    if (!_hasRequestedNotificationPermission ||
+        !_notificationPermissionGranted) {
       _hasRequestedNotificationPermission = true;
       try {
-        await _notificationService.requestPermission();
-      } catch (_) {}
+        _notificationPermissionGranted =
+            await _notificationService.requestPermission();
+      } catch (_) {
+        _notificationPermissionGranted = false;
+      }
     }
 
     final targetBikeId = savedRide.bikeId ?? _bikeController.activeBike?.id;
@@ -505,6 +532,13 @@ class FuelTrackerService extends ChangeNotifier with WidgetsBindingObserver {
   /// prior to clearing persistent in-progress storage.
   Future<void> _stopAndResetInMemoryState() async {
     _isRiding = false;
+    _noFixWatchdogTimer?.cancel();
+    _noFixWatchdogTimer = null;
+    _noFixWatchdogAttempt = 0;
+    _hasReceivedPositionInRide = false;
+    _hasNoLocationUpdates = false;
+    _subscribedWithFgNotif = false;
+    _detachCoordinatorListener();
     _throttleSaveTimer?.cancel();
     _throttleSaveTimer = null;
     _positionSubscription?.cancel();
@@ -576,6 +610,8 @@ class FuelTrackerService extends ChangeNotifier with WidgetsBindingObserver {
       routeTitle: savedRide.routeTitle ?? '',
       terrainTags: const [],
       source: 'tracked',
+      trackedDistanceKm: double.parse(effectiveAppliedKm.toStringAsFixed(2)),
+      preRideOdometerKm: effectivePreRideOdo,
       createdAt: DateTime.now().toUtc(),
       updatedAt: DateTime.now().toUtc(),
     );
@@ -675,7 +711,7 @@ class FuelTrackerService extends ChangeNotifier with WidgetsBindingObserver {
 
     final record = _finishedReportRecords.remove(report.id);
     final kmToRemove = record?.appliedKm ?? report.distanceKm;
-    final floorOdo = record?.preRideOdometerKm;
+    final floorOdo = record?.preRideOdometerKm ?? report.preRideOdometerKm;
     final targetBikeId = record?.bikeId ?? report.bikeId;
 
     _subtractDistanceFromBike(
@@ -685,6 +721,52 @@ class FuelTrackerService extends ChangeNotifier with WidgetsBindingObserver {
     );
     await flush();
     notifyListeners();
+  }
+
+  /// Reconciles the target bike's odometer when editing a saved ride report
+  /// from [previousReport] to [newDistanceKm].
+  ///
+  /// Both tracked and manual rides update the odometer by only the difference
+  /// (`newDistanceKm - previousReport.distanceKm`) using [applyDistanceToBike]
+  /// or [subtractDistanceFromBike]. Tracked rides clamp downward edits so the
+  /// odometer never drops below the pre-ride odometer value.
+  void adjustOdometerForReportEdit({
+    required PostRideReport previousReport,
+    required double newDistanceKm,
+    String? bikeId,
+  }) {
+    final targetBikeId = bikeId ?? previousReport.bikeId;
+    final diff = newDistanceKm - previousReport.distanceKm;
+    if (diff.abs() <= 1e-6) return;
+
+    final record = _finishedReportRecords[previousReport.id];
+    final double? floorOdo = previousReport.isTracked
+        ? (record?.preRideOdometerKm ?? previousReport.preRideOdometerKm)
+        : null;
+
+    if (diff > 0) {
+      applyDistanceToBike(
+        bikeId: targetBikeId,
+        distanceKm: diff,
+      );
+    } else {
+      subtractDistanceFromBike(
+        bikeId: targetBikeId,
+        kmToRemove: -diff,
+        minOdometerKm: floorOdo,
+      );
+    }
+
+    if (record != null) {
+      // Keep the finished-ride discard record aligned with debrief edits so
+      // discarding afterwards removes the edited total instead of stale km.
+      final updatedApplied = math.max(0.0, record.appliedKm + diff);
+      _finishedReportRecords[previousReport.id] = _FinishedRideOdometerRecord(
+        appliedKm: updatedApplied,
+        preRideOdometerKm: record.preRideOdometerKm,
+        bikeId: record.bikeId,
+      );
+    }
   }
 
   /// Applies [distanceKm] to the target bike's odometer with double precision.
@@ -790,15 +872,14 @@ class FuelTrackerService extends ChangeNotifier with WidgetsBindingObserver {
   void _subscribeToPositionStream({bool isWatchdogRetry = false}) {
     _positionSubscription?.cancel();
     _syncCoordinatorListener();
-    // Leave background screen-locked foreground notification disabled here
-    // (fgNotif=false) so GeolocatorLocationService never wedges on background
-    // service/wake-lock setup during foreground rides.
+    final bool enableFgNotif = !isWatchdogRetry;
+    _subscribedWithFgNotif = enableFgNotif;
     _positionSubscription = _locationService
         .getPositionStream(
           highAccuracy: true,
-          enableForegroundNotification: false,
+          enableForegroundNotification: enableFgNotif,
           forceLocationManager:
-              SettingsController.instance.gpsOnlyLocationProvider,
+               SettingsController.instance.gpsOnlyLocationProvider,
           owner: LocationStreamOwner.tracker,
         )
         .listen(
@@ -888,6 +969,12 @@ class FuelTrackerService extends ChangeNotifier with WidgetsBindingObserver {
         mode: 'tracking',
         settingsSummary: 'error=$error',
       );
+      if (_isRiding && _subscribedWithFgNotif) {
+        // Fall back immediately to tracking without the foreground notification
+        // so the tracker never stays silent when foreground service startup fails.
+        _noFixWatchdogAttempt = 1;
+        _subscribeToPositionStream(isWatchdogRetry: true);
+      }
     }
   }
 
@@ -1201,10 +1288,28 @@ class FuelTrackerService extends ChangeNotifier with WidgetsBindingObserver {
     await _bikeController.flush();
   }
 
+  /// Resets the no-fix watchdog and clears any stale [hasNoLocationUpdates]
+  /// flag when the application returns to the foreground after screen unlock.
+  void resetNoFixWatchdogOnResume() {
+    if (!_isRiding) return;
+    _noFixWatchdogTimer?.cancel();
+    _noFixWatchdogTimer = null;
+    _noFixWatchdogAttempt = 0;
+    final bool hadNoUpdates = _hasNoLocationUpdates;
+    _hasNoLocationUpdates = false;
+    _attachedCoordinator?.resetWatchdogOnResume();
+    _armTrackerNoFixWatchdogIfNeeded();
+    if (hadNoUpdates) {
+      notifyListeners();
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     TrackingDiagnostics.instance.recordLifecycleChange(state.name);
-    if (state == AppLifecycleState.paused ||
+    if (state == AppLifecycleState.resumed) {
+      resetNoFixWatchdogOnResume();
+    } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
       _persistInProgressRide();

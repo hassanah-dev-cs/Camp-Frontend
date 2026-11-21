@@ -52,6 +52,99 @@ enum PlaceSearchStatus {
   failed,
 }
 
+/// Outcome returned by [NavigationController.previewRoute] and
+/// [NavigationController.previewRouteBySavedPlaceName].
+enum RoutePreviewStatus {
+  /// Route was calculated and the controller is now in [NavigationState.previewing].
+  success,
+
+  /// No saved place matched the requested name.
+  placeNotFound,
+
+  /// Multiple saved places matched the requested name; caller must disambiguate.
+  multipleMatches,
+
+  /// No `from` origin was supplied and neither a current nor last-known GPS
+  /// position is available.
+  noCurrentLocation,
+
+  /// Routing service failed to compute a route (e.g. network or OSRM error).
+  routeFailed,
+
+  /// Turn-by-turn navigation is already active; refused without modifying current state.
+  navigationAlreadyActive,
+}
+
+/// Structured result for headless and UI callers of
+/// [NavigationController.previewRoute] and
+/// [NavigationController.previewRouteBySavedPlaceName].
+class RoutePreviewResult {
+  const RoutePreviewResult({
+    required this.status,
+    this.route,
+    this.destination,
+    this.matches = const [],
+    this.errorMessage,
+  });
+
+  /// Route preview opened successfully with a calculated [route].
+  const RoutePreviewResult.success({
+    required RouteResult route,
+    required PlaceSearchResult destination,
+  }) : this(
+          status: RoutePreviewStatus.success,
+          route: route,
+          destination: destination,
+        );
+
+  /// No saved place matched the requested name.
+  const RoutePreviewResult.placeNotFound([String? message])
+      : this(
+          status: RoutePreviewStatus.placeNotFound,
+          errorMessage: message ?? 'Place not found.',
+        );
+
+  /// More than one saved place matched; returns all [matches] without guessing.
+  const RoutePreviewResult.multipleMatches(List<PlaceSearchResult> matches)
+      : this(
+          status: RoutePreviewStatus.multipleMatches,
+          matches: matches,
+          errorMessage: 'Multiple matching saved places found.',
+        );
+
+  /// No `from` origin was provided and neither current nor last-known GPS exists.
+  const RoutePreviewResult.noCurrentLocation([String? message])
+      : this(
+          status: RoutePreviewStatus.noCurrentLocation,
+          errorMessage:
+              message ?? 'Location unavailable. Turn on GPS to calculate route.',
+        );
+
+  /// Routing service failed to compute a route.
+  const RoutePreviewResult.routeFailed([String? message])
+      : this(
+          status: RoutePreviewStatus.routeFailed,
+          errorMessage: message ?? 'Unable to calculate route.',
+        );
+
+  /// Turn-by-turn navigation is already active; preview was refused and state left untouched.
+  const RoutePreviewResult.navigationAlreadyActive([String? message])
+      : this(
+          status: RoutePreviewStatus.navigationAlreadyActive,
+          errorMessage:
+              message ?? 'Finish or stop your current navigation first',
+        );
+
+  final RoutePreviewStatus status;
+  final RouteResult? route;
+  final PlaceSearchResult? destination;
+  final List<PlaceSearchResult> matches;
+  final String? errorMessage;
+
+  /// True when [status] is [RoutePreviewStatus.success].
+  bool get isSuccess => status == RoutePreviewStatus.success;
+}
+
 /// Central state controller managing map interaction, route calculation,
 /// GPS position tracking, step advancement, and active guidance telemetry.
 class NavigationController extends ChangeNotifier {
@@ -180,6 +273,9 @@ class NavigationController extends ChangeNotifier {
   /// where the rider dot sits during RIDING follow mode.
   static const double ridingRiderScreenFractionFromTop = 0.70;
 
+  /// Default map zoom level when opening idle Maps or shared Mechanics map views.
+  static const double defaultMapZoom = 15.0;
+
   /// Default map zoom level during active navigation.
   static const double defaultNavigationZoom = 17.0;
 
@@ -223,6 +319,7 @@ class NavigationController extends ChangeNotifier {
   double _viewportHeight = 800.0;
 
   PlaceSearchResult? _destination;
+  PlaceSearchResult? _customOrigin;
   final List<PlaceSearchResult> _stops = [];
   String _selectedMode = 'motorcycle'; // Motorcycle is the primary profile
 
@@ -244,6 +341,11 @@ class NavigationController extends ChangeNotifier {
   bool _isCalculatingRoute = false;
   bool _isAcquiringPreviewLocation = false;
   String? _routeError;
+
+  // Shared camera state synchronized between Maps screen and Mechanics map.
+  LatLng? _sharedCameraCenter;
+  double _sharedCameraZoom = defaultMapZoom;
+  bool _hasAutoCenteredOnOpen = false;
 
   bool _permissionDenied = false;
   bool _isLocationServiceEnabled = true;
@@ -276,23 +378,15 @@ class NavigationController extends ChangeNotifier {
   // Map layer toggle: false = Standard OSM, true = OpenTopoMap
   bool _isTopoLayer = false;
 
-  // POI discovery filter selected from the idle-map chips. A null value means
-  // no POI category is currently selected.
+  // POI category selected from the idle-map discovery chips. A selected
+  // category can be tapped again to clear the filter.
   PoiType? _activePoiFilter;
 
   // ── Getters ────────────────────────────────────────────────────────────────
   NavigationState get state => _state;
 
-  /// POI category currently selected for discovery, or `null` when none is
-  /// selected.
+  /// POI category currently selected in the map discovery filters, if any.
   PoiType? get activePoiFilter => _activePoiFilter;
-
-  /// Selects [type] as the POI discovery filter, or clears it when it is
-  /// already active.
-  void togglePoiFilter(PoiType type) {
-    _activePoiFilter = _activePoiFilter == type ? null : type;
-    notifyListeners();
-  }
 
   /// Most recent good GPS fix (`accuracy <= 30 m`) used for the map dot, speed,
   /// turn progression, and off-route checks.
@@ -504,6 +598,30 @@ class NavigationController extends ChangeNotifier {
   /// or [defaultFallbackCenter] strictly to position the camera overview.
   LatLng get cameraCenter => cameraCenterForViewportHeight(_viewportHeight);
 
+  /// Shared map camera center across the Maps screen and Mechanics map.
+  /// Falls back to [cameraCenter], adopting a live [CurrentPlaceController] fix
+  /// when Navigation has not yet received its own GPS fix.
+  LatLng get sharedCameraCenter {
+    if (_sharedCameraCenter != null) return _sharedCameraCenter!;
+    if (userLatLng == null && _destination == null) {
+      final placePos = _currentPlaceController.lastKnownPosition;
+      if (_currentPlaceController.isLocationServiceEnabled &&
+          _currentPlaceController.isPermissionGranted &&
+          !_currentPlaceController.isLastKnownFromCache &&
+          placePos != null &&
+          MotionMath.isGoodFix(placePos)) {
+        return placePos.toLatLng();
+      }
+    }
+    return cameraCenter;
+  }
+
+  /// Shared map camera zoom across the Maps screen and Mechanics map.
+  double get sharedCameraZoom => _sharedCameraZoom;
+
+  /// Whether Maps has already executed its one-time initial auto-center on open.
+  bool get hasAutoCenteredOnOpen => _hasAutoCenteredOnOpen;
+
   /// Displayed map dot coordinate of the rider, or null if no good GPS fix is available.
   ///
   /// When navigating and `crossTrack <= max(30 m, accuracy)`, returns the snapped
@@ -538,6 +656,9 @@ class NavigationController extends ChangeNotifier {
   /// Name shown on the "YOUR LOCATION" card: delegated to the shared
   /// [CurrentPlaceController] singleton for uniform place naming across all screens.
   String get currentLocationName => _currentPlaceController.placeLabel;
+
+  /// Optional explicit origin supplied to [previewRoute]; null when routing from live GPS.
+  PlaceSearchResult? get customOrigin => _customOrigin;
   String get currentLocationSubtitle => _currentLocationSubtitle;
 
   /// Name of the nearest saved place within [savedPlaceMatchRadiusMeters] of the
@@ -784,6 +905,58 @@ class NavigationController extends ChangeNotifier {
     return 'https://www.google.com/maps/dir/?api=1&destination=${destination.latitude.toStringAsFixed(6)},${destination.longitude.toStringAsFixed(6)}&travelmode=two-wheeler';
   }
 
+  /// Documented Google Maps search URL for viewing a shop at its coordinates,
+  /// or by its name/address when coordinates are absent. Returns null if empty.
+  static String? buildGoogleMapsShopUrl({
+    double? latitude,
+    double? longitude,
+    String? name,
+    String? address,
+  }) {
+    if (latitude != null && longitude != null) {
+      return 'https://www.google.com/maps/search/?api=1&query=${latitude.toStringAsFixed(6)},${longitude.toStringAsFixed(6)}';
+    }
+    final query = _formatShopQuery(name: name, address: address);
+    if (query == null) return null;
+    return Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': query,
+    }).toString();
+  }
+
+  /// Android `geo:` intent URI fallback for opening a shop pin in external maps.
+  static String? buildGoogleMapsShopGeoUri({
+    double? latitude,
+    double? longitude,
+    String? name,
+    String? address,
+  }) {
+    final trimmedName = name?.trim();
+    if (latitude != null && longitude != null) {
+      final coords =
+          '${latitude.toStringAsFixed(6)},${longitude.toStringAsFixed(6)}';
+      if (trimmedName != null && trimmedName.isNotEmpty) {
+        return 'geo:$coords?q=$coords(${Uri.encodeComponent(trimmedName)})';
+      }
+      return 'geo:$coords?q=$coords';
+    }
+    final query = _formatShopQuery(name: name, address: address);
+    if (query == null) return null;
+    return 'geo:0,0?q=${Uri.encodeQueryComponent(query)}';
+  }
+
+  static String? _formatShopQuery({String? name, String? address}) {
+    final trimmedName = name?.trim() ?? '';
+    final trimmedAddress = address?.trim() ?? '';
+    if (trimmedName.isEmpty && trimmedAddress.isEmpty) return null;
+    if (trimmedName.isEmpty) return trimmedAddress;
+    if (trimmedAddress.isEmpty) return trimmedName;
+    if (trimmedAddress.toLowerCase().contains(trimmedName.toLowerCase())) {
+      return trimmedAddress;
+    }
+    return '$trimmedName, $trimmedAddress';
+  }
+
   /// Deep-link URL pointing to destination, last route point, or current camera view center.
   String get googleMapsUrl {
     final dest = _destination?.location ??
@@ -835,14 +1008,23 @@ class NavigationController extends ChangeNotifier {
     }
   }
 
-  /// Writes the in-memory saved/recent lists through [PlaceRepository].
+  /// Writes only the in-memory saved places list through [PlaceRepository].
   /// Best-effort: a storage error is logged, never thrown into the UI.
-  Future<void> _persistPlaces() async {
+  Future<void> _persistSavedPlaces() async {
     try {
       await _placeRepository.saveSavedPlaces(List.of(_savedPlaces));
+    } catch (e) {
+      debugPrint('NavigationController._persistSavedPlaces failed: $e');
+    }
+  }
+
+  /// Writes only the in-memory recent places list through [PlaceRepository].
+  /// Best-effort: a storage error is logged, never thrown into the UI.
+  Future<void> _persistRecentPlaces() async {
+    try {
       await _placeRepository.saveRecentPlaces(List.of(_recentPlaces));
     } catch (e) {
-      debugPrint('NavigationController._persistPlaces failed: $e');
+      debugPrint('NavigationController._persistRecentPlaces failed: $e');
     }
   }
 
@@ -875,6 +1057,10 @@ class NavigationController extends ChangeNotifier {
 
     _permissionDenied = false;
     _currentLocationSubtitle = 'GPS Ready';
+
+    // Immediately adopt any live fix already held by CurrentPlaceController so
+    // the map can center on open without waiting for an 8s GPS poll.
+    _adoptCurrentPlacePositionIfValid();
     notifyListeners();
 
     await _seedPositionIfNeeded(checkServiceAndPermission: false);
@@ -886,8 +1072,21 @@ class NavigationController extends ChangeNotifier {
     startPositionStream();
   }
 
-  /// Seeds [_latestGoodPosition] via one-off current or OS last-known lookup
-  /// when the passive `light` stream (10 m distanceFilter) has not emitted yet.
+  void _adoptCurrentPlacePositionIfValid() {
+    if (_latestGoodPosition != null) return;
+    final placePos = _currentPlaceController.lastKnownPosition;
+    if (placePos != null &&
+        !_currentPlaceController.isLastKnownFromCache &&
+        MotionMath.isGoodFix(placePos)) {
+      _latestRawPosition = placePos;
+      _firstRawFixTime ??= placePos.timestamp;
+      _latestGoodPosition = placePos;
+      _lastGoodFixWallTime = DateTime.now();
+    }
+  }
+
+  /// Seeds [_latestGoodPosition] via fast cached/last-known fix first, then
+  /// falls back to a one-off current position lookup when needed.
   /// Leaves [_latestGoodPosition] null when location services are disabled,
   /// permission is denied, or no valid fix is available.
   Future<void> _seedPositionIfNeeded({
@@ -906,30 +1105,30 @@ class NavigationController extends ChangeNotifier {
       if (!hasPerm) return;
     }
 
+    // 1. Check live fix already acquired by CurrentPlaceController (0 ms).
+    _adoptCurrentPlacePositionIfValid();
+    if (_latestGoodPosition != null || _disposed) return;
+
+    // 2. Check OS last-known position before blocking on an 8s live GPS read.
     PositionData? candidate;
     try {
-      candidate = await _locationService.getCurrentPosition();
+      final lastKnown = await _locationService.getLastKnownPosition();
+      if (lastKnown != null && !_disposed) {
+        candidate = lastKnown;
+      }
     } catch (_) {}
     if (_disposed) return;
 
+    // 3. Only request a fresh one-off fix if last-known is absent or inaccurate.
     if (candidate == null || !MotionMath.isGoodFix(candidate)) {
       try {
-        final lastKnown = await _locationService.getLastKnownPosition();
-        if (lastKnown != null && !_disposed) {
-          candidate ??= lastKnown;
-          if (MotionMath.isGoodFix(lastKnown)) {
-            candidate = lastKnown;
+        final current = await _locationService.getCurrentPosition();
+        if (current != null && !_disposed) {
+          if (candidate == null || MotionMath.isGoodFix(current)) {
+            candidate = current;
           }
         }
       } catch (_) {}
-    }
-
-    // Reuse a live position already acquired by CurrentPlaceController if still needed.
-    if ((candidate == null || !MotionMath.isGoodFix(candidate)) &&
-        _currentPlaceController.lastKnownPosition != null &&
-        !_currentPlaceController.isLastKnownFromCache &&
-        MotionMath.isGoodFix(_currentPlaceController.lastKnownPosition!)) {
-      candidate = _currentPlaceController.lastKnownPosition;
     }
 
     if (candidate != null && !_disposed) {
@@ -1002,6 +1201,7 @@ class NavigationController extends ChangeNotifier {
       _processNavigationStepProgression(pos);
     } else if (_state == NavigationState.previewing &&
         _destination != null &&
+        _customOrigin == null &&
         (_route == null || wasGoodPositionNull) &&
         !_isCalculatingRoute) {
       calculateRoute();
@@ -1628,33 +1828,137 @@ class NavigationController extends ChangeNotifier {
 
   // ── Actions & State Transitions ────────────────────────────────────────────
 
-  /// State 1 -> State 2: Prepare preview with given destination.
-  Future<void> openRoutePreview(PlaceSearchResult destinationPlace) async {
-    _destination = destinationPlace;
-    _addRecentPlace(destinationPlace);
+  /// Looks up saved places by [name] (case-insensitive) through [PlaceRepository].
+  ///
+  /// Exact case-insensitive name matches take precedence over substring matches.
+  /// Returns all matching entries so callers can disambiguate instead of guessing.
+  Future<List<PlaceSearchResult>> findSavedPlacesByName(String name) async {
+    final query = name.trim().toLowerCase();
+    if (query.isEmpty) return const [];
+
+    final saved = await _placeRepository.loadSavedPlaces();
+    final exactMatches = saved
+        .where((place) => place.name.trim().toLowerCase() == query)
+        .toList();
+    if (exactMatches.isNotEmpty) {
+      return List.unmodifiable(exactMatches);
+    }
+
+    final partialMatches = saved
+        .where((place) => place.name.trim().toLowerCase().contains(query))
+        .toList();
+    return List.unmodifiable(partialMatches);
+  }
+
+  /// Resolves [savedPlaceName] via [PlaceRepository] and opens a route preview
+  /// through [previewRoute].
+  ///
+  /// - Refuses with [RoutePreviewStatus.navigationAlreadyActive] if turn-by-turn
+  ///   navigation is already active (free-ride tracking alone is allowed).
+  /// - Returns [RoutePreviewStatus.placeNotFound] when nothing matches.
+  /// - Returns [RoutePreviewStatus.multipleMatches] with all matches without
+  ///   guessing or modifying navigation state when more than one place matches.
+  /// - Never starts active navigation or ride tracking by itself.
+  Future<RoutePreviewResult> previewRouteBySavedPlaceName(
+    String savedPlaceName, {
+    PlaceSearchResult? from,
+  }) async {
+    if (_state == NavigationState.navigating) {
+      return const RoutePreviewResult.navigationAlreadyActive();
+    }
+
+    final matches = await findSavedPlacesByName(savedPlaceName);
+    if (_disposed) {
+      return const RoutePreviewResult.routeFailed('Controller disposed.');
+    }
+    if (matches.isEmpty) {
+      return const RoutePreviewResult.placeNotFound();
+    }
+    if (matches.length > 1) {
+      return RoutePreviewResult.multipleMatches(matches);
+    }
+
+    return previewRoute(matches.first, from: from);
+  }
+
+  /// Single entry point to open a route preview for [to] (with optional [from]).
+  ///
+  /// Used by all UI taps (search results, saved places, recents, quick
+  /// directions, external route arguments) as well as headless callers.
+  /// - Refuses with [RoutePreviewStatus.navigationAlreadyActive] only while
+  ///   turn-by-turn navigation is active ([NavigationState.navigating]),
+  ///   leaving the current route and state untouched. A free ride tracked in
+  ///   [FuelTrackerService] without active navigation is allowed to preview
+  ///   and later attach navigation to the running ride.
+  /// - Replaces any currently open preview cleanly (clearing prior stops).
+  /// - When [from] is omitted, uses the current or last-known GPS position;
+  ///   if neither exists, sets the existing "Location unavailable" error state
+  ///   and returns [RoutePreviewStatus.noCurrentLocation] without crashing.
+  /// - Opens [NavigationState.previewing] only — never starts active guidance
+  ///   or ride tracking.
+  Future<RoutePreviewResult> previewRoute(
+    PlaceSearchResult to, {
+    PlaceSearchResult? from,
+  }) async {
+    if (_state == NavigationState.navigating) {
+      return const RoutePreviewResult.navigationAlreadyActive();
+    }
+
+    _stops.clear();
+    _route = null;
     _routeError = null;
+    _customOrigin = from;
+    _destination = to;
+    _addRecentPlace(to);
     _state = NavigationState.previewing;
-    _isAcquiringPreviewLocation = _latestGoodPosition == null;
-    startPositionStream();
+    _isAcquiringPreviewLocation = from == null && _latestGoodPosition == null;
+    if (from == null) {
+      // Reuse existing coordinated stream; never opens a new location stream.
+      startPositionStream();
+    }
     notifyListeners();
 
-    if (_latestGoodPosition == null) {
+    if (from == null && _latestGoodPosition == null) {
       await _seedPositionIfNeeded(checkServiceAndPermission: true);
     }
     _isAcquiringPreviewLocation = false;
-    if (_disposed) return;
+    if (_disposed) {
+      return const RoutePreviewResult.routeFailed('Controller disposed.');
+    }
 
     await calculateRoute();
+    if (_disposed) {
+      return const RoutePreviewResult.routeFailed('Controller disposed.');
+    }
+
+    if (from == null && _latestGoodPosition == null) {
+      return RoutePreviewResult.noCurrentLocation(_routeError);
+    }
+    if (_route == null || _routeError != null) {
+      return RoutePreviewResult.routeFailed(_routeError);
+    }
+
+    return RoutePreviewResult.success(
+      route: _route!,
+      destination: to,
+    );
   }
 
-  /// Recalculates route between current position, stops, and destination.
-  /// When device location is off (_latestGoodPosition == null), distance and ETA
-  /// cannot be computed and are NEVER calculated from the Lahore fallback center.
+  /// Convenience wrapper around [previewRoute] kept for existing callers.
+  Future<void> openRoutePreview(PlaceSearchResult destinationPlace) async {
+    await previewRoute(destinationPlace);
+  }
+
+  /// Recalculates route between the origin ([_customOrigin] or live GPS),
+  /// stops, and destination.
+  /// When no custom origin is set and device location is off
+  /// (`_latestGoodPosition == null`), distance and ETA cannot be computed and
+  /// are NEVER calculated from the Lahore fallback center.
   Future<void> calculateRoute() async {
     if (_destination == null) return;
 
     // Seed once on Retry if light stream (10 m filter) hasn't emitted yet while stationary.
-    if (_latestGoodPosition == null) {
+    if (_customOrigin == null && _latestGoodPosition == null) {
       _isAcquiringPreviewLocation = true;
       _routeError = null;
       notifyListeners();
@@ -1664,7 +1968,9 @@ class NavigationController extends ChangeNotifier {
     }
 
     // Strict safety check: fallback center must never be used as rider origin or in ETA/distance.
-    if (_latestGoodPosition == null) {
+    final LatLng? originLatLng =
+        _customOrigin?.location ?? _latestGoodPosition?.toLatLng();
+    if (originLatLng == null) {
       _isCalculatingRoute = false;
       _route = null;
       _remainingDistanceMeters = 0.0;
@@ -1681,7 +1987,7 @@ class NavigationController extends ChangeNotifier {
 
     try {
       final waypoints = [
-        _latestGoodPosition!.toLatLng(),
+        originLatLng,
         ..._stops.map((s) => s.location),
         _destination!.location,
       ];
@@ -1772,8 +2078,9 @@ class NavigationController extends ChangeNotifier {
     startPositionStream(); // High accuracy
     notifyListeners();
 
-    // Couple ride tracking with navigation
-    final destinationTitle = _destination?.name;
+    // Couple ride tracking with navigation without starting a second ride
+    // or resetting distance if a free ride is already running.
+    final destinationTitle = _destination?.name.trim();
     if (!FuelTrackerService.instance.isRiding) {
       final started = await FuelTrackerService.instance.startRide(
         routeTitle: destinationTitle,
@@ -1784,8 +2091,9 @@ class NavigationController extends ChangeNotifier {
         notifyListeners();
       }
     } else if (destinationTitle != null &&
+        destinationTitle.isNotEmpty &&
         (FuelTrackerService.instance.routeTitle == null ||
-            FuelTrackerService.instance.routeTitle!.isEmpty)) {
+            FuelTrackerService.instance.routeTitle!.trim().isEmpty)) {
       FuelTrackerService.instance.setRouteTitle(destinationTitle);
     }
   }
@@ -1805,6 +2113,7 @@ class NavigationController extends ChangeNotifier {
     _routeCumulativeDistances = const [];
     _stepEndDistances = const [];
     _destination = null;
+    _customOrigin = null;
     _stops.clear();
     _currentStepIndex = 0;
     _alongRouteDistanceMeters = 0.0;
@@ -1841,6 +2150,7 @@ class NavigationController extends ChangeNotifier {
     _isRerouteFailed = false;
     _route = null;
     _destination = null;
+    _customOrigin = null;
     _stops.clear();
     startPositionStream();
     notifyListeners();
@@ -1860,6 +2170,39 @@ class NavigationController extends ChangeNotifier {
   void recenterMap() {
     _isScreenCentered = true;
     _isNorthUpMode = false;
+    _sharedCameraCenter = cameraCenter;
+    notifyListeners();
+  }
+
+  /// Updates the shared camera position and zoom used by both Maps and Mechanics maps.
+  ///
+  /// When [fromUserGesture] is true, marks the camera as user-panned and notifies
+  /// listeners; programmatic updates record state quietly to avoid rebuild loops
+  /// during FlutterMap layout callbacks.
+  void updateCameraState(
+    LatLng center,
+    double zoom, {
+    bool fromUserGesture = false,
+  }) {
+    _sharedCameraCenter = center;
+    _sharedCameraZoom = zoom;
+    if (fromUserGesture) {
+      if (_isScreenCentered) {
+        _isScreenCentered = false;
+      }
+      notifyListeners();
+    }
+  }
+
+  /// Records that the Maps screen has completed its initial auto-center onto the rider.
+  void markAutoCenteredOnOpen(
+    LatLng center, {
+    double zoom = defaultMapZoom,
+  }) {
+    _hasAutoCenteredOnOpen = true;
+    _isScreenCentered = true;
+    _sharedCameraCenter = center;
+    _sharedCameraZoom = zoom;
     notifyListeners();
   }
 
@@ -1880,6 +2223,13 @@ class NavigationController extends ChangeNotifier {
 
   void toggleTopoLayer() {
     _isTopoLayer = !_isTopoLayer;
+    notifyListeners();
+  }
+
+  /// Selects a POI category, or clears it when the active category is tapped
+  /// again.
+  void togglePoiFilter(PoiType type) {
+    _activePoiFilter = _activePoiFilter == type ? null : type;
     notifyListeners();
   }
 
@@ -1918,6 +2268,12 @@ class NavigationController extends ChangeNotifier {
     }
   }
 
+  /// Persists saved places through [PlaceRepository] and syncs [CurrentPlaceController].
+  Future<void> _syncSavedPlaces() async {
+    await _persistSavedPlaces();
+    await _currentPlaceController.reloadSavedPlaces();
+  }
+
   void toggleSavedPlace(PlaceSearchResult place) {
     final idx = _savedPlaces.indexWhere((p) => p.name == place.name);
     if (idx >= 0) {
@@ -1926,7 +2282,7 @@ class NavigationController extends ChangeNotifier {
       _savedPlaces.add(place);
     }
     notifyListeners();
-    unawaited(_persistPlaces());
+    unawaited(_syncSavedPlaces());
   }
 
   /// Saves the rider's current GPS position under [name] (e.g. "Home") via
@@ -1959,8 +2315,7 @@ class NavigationController extends ChangeNotifier {
       _savedPlaces.add(place);
     }
     notifyListeners();
-    await _persistPlaces();
-    await _currentPlaceController.reloadSavedPlaces();
+    await _syncSavedPlaces();
     return true;
   }
 
@@ -2035,7 +2390,7 @@ class NavigationController extends ChangeNotifier {
       _recentPlaces.removeLast();
     }
     // Recent searches persist through PlaceRepository.
-    unawaited(_persistPlaces());
+    unawaited(_persistRecentPlaces());
   }
 
   @override

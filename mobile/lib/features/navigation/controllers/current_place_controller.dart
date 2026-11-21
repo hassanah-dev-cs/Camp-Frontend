@@ -38,10 +38,8 @@ class CurrentPlaceController extends ChangeNotifier {
     LastKnownPlaceRepository? lastKnownPlaceRepository,
   })  : _locationService = locationService ?? const GeolocatorLocationService(),
         _geocodingService = geocodingService ?? NominatimGeocodingService(),
-        _placeRepository =
-            placeRepository ?? AppRepositories.instance.placeRepository,
-        _lastKnownPlaceRepository = lastKnownPlaceRepository ??
-            AppRepositories.instance.lastKnownPlaceRepository {
+        _placeRepositoryOverride = placeRepository,
+        _lastKnownPlaceRepositoryOverride = lastKnownPlaceRepository {
     SettingsController.instance.addLocationModeListener(
       restartPositionStreamIfActive,
     );
@@ -70,8 +68,15 @@ class CurrentPlaceController extends ChangeNotifier {
 
   final LocationService _locationService;
   final GeocodingService _geocodingService;
-  final PlaceRepository _placeRepository;
-  final LastKnownPlaceRepository _lastKnownPlaceRepository;
+  final PlaceRepository? _placeRepositoryOverride;
+  final LastKnownPlaceRepository? _lastKnownPlaceRepositoryOverride;
+
+  PlaceRepository get _placeRepository =>
+      _placeRepositoryOverride ?? AppRepositories.instance.placeRepository;
+
+  LastKnownPlaceRepository get _lastKnownPlaceRepository =>
+      _lastKnownPlaceRepositoryOverride ??
+      AppRepositories.instance.lastKnownPlaceRepository;
 
   /// Neutral label used when no saved name or neighbourhood label is available.
   static const String fallbackLocationLabel = 'Your location';

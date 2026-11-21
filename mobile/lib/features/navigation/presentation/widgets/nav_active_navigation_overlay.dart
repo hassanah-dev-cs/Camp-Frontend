@@ -20,28 +20,32 @@ class NavActiveNavigationOverlay extends StatelessWidget {
   final NavigationController controller;
   final MapController? mapController;
 
-  /// Launches Google Maps externally with turn-by-turn guidance for the active destination.
+  /// Launches Google Maps externally using [googleMapsUrl] (and [fallbackUrl]
+  /// such as a `geo:` intent if the primary launch fails).
   static Future<void> launchGoogleMaps(
     BuildContext context,
-    String googleMapsUrl,
-  ) async {
-    final uri = Uri.parse(googleMapsUrl);
-    try {
-      final launched = await launchUrl(
-        uri,
-        mode: LaunchMode.externalApplication,
+    String googleMapsUrl, {
+    String? fallbackUrl,
+  }) async {
+    Future<bool> tryLaunch(String rawUrl) async {
+      try {
+        return await launchUrl(
+          Uri.parse(rawUrl),
+          mode: LaunchMode.externalApplication,
+        );
+      } catch (_) {
+        return false;
+      }
+    }
+
+    var launched = await tryLaunch(googleMapsUrl);
+    if (!launched && fallbackUrl != null) {
+      launched = await tryLaunch(fallbackUrl);
+    }
+    if (!launched && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open Google Maps')),
       );
-      if (!launched && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open Google Maps')),
-        );
-      }
-    } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open Google Maps')),
-        );
-      }
     }
   }
 

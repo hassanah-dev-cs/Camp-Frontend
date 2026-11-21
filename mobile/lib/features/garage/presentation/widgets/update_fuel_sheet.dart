@@ -647,7 +647,7 @@ class _UpdateFuelSheetState extends State<UpdateFuelSheet> {
                   const SizedBox(height: 4),
                   Text(
                     range != null
-                        ? 'about ${range.round()} km range • ${pct.toStringAsFixed(0)}%'
+                        ? 'Approx. ${range.round()} km range • ${pct.toStringAsFixed(0)}%'
                         : '${pct.toStringAsFixed(0)}% • Add fuel average to see range',
                     style: GoogleFonts.manrope(
                       fontSize: 13,

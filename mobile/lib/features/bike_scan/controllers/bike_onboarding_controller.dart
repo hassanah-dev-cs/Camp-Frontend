@@ -22,6 +22,9 @@ class BikeOnboardingController extends ChangeNotifier {
   int? _odometerKm;
   double? _currentFuelLiters;
   double? _fuelAverageKmpl;
+  double? _cityKmpl;
+  double? _highwayKmpl;
+  double? _offroadKmpl;
   ServiceRecord _lastOilChange = const ServiceRecord(
     mode: TrackingMode.byDistance,
     km: 3200,
@@ -48,6 +51,9 @@ class BikeOnboardingController extends ChangeNotifier {
   int? get odometerKm => _odometerKm;
   double? get currentFuelLiters => _currentFuelLiters;
   double? get fuelAverageKmpl => _fuelAverageKmpl;
+  double? get cityKmpl => _cityKmpl;
+  double? get highwayKmpl => _highwayKmpl;
+  double? get offroadKmpl => _offroadKmpl;
   ServiceRecord get lastOilChange => _lastOilChange;
   ServiceRecord get lastTuneUp => _lastTuneUp;
   String? get vin => _vin;
@@ -140,6 +146,32 @@ class BikeOnboardingController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setCityKmpl(double? value) {
+    if (_cityKmpl == value) return;
+    _cityKmpl = value;
+    notifyListeners();
+  }
+
+  void setHighwayKmpl(double? value) {
+    if (_highwayKmpl == value) return;
+    _highwayKmpl = value;
+    notifyListeners();
+  }
+
+  void setOffroadKmpl(double? value) {
+    if (_offroadKmpl == value) return;
+    _offroadKmpl = value;
+    notifyListeners();
+  }
+
+  /// Resets city, highway, and off-road efficiency overrides so all three use [fuelAverageKmpl].
+  void resetTerrainKmplToSingle() {
+    _cityKmpl = null;
+    _highwayKmpl = null;
+    _offroadKmpl = null;
+    notifyListeners();
+  }
+
   void setLastOilChange(ServiceRecord record) {
     _lastOilChange = record;
     notifyListeners();
@@ -197,6 +229,9 @@ class BikeOnboardingController extends ChangeNotifier {
       carburetorType: _fuelSystem == FuelSystem.carburetor ? _carburetorType : null,
       fuelTankCapacityLiters: _fuelTankCapacityLiters,
       fuelAverageKmPerLiter: _fuelAverageKmpl,
+      cityKmPerLiter: _cityKmpl,
+      highwayKmPerLiter: _highwayKmpl,
+      offroadKmPerLiter: _offroadKmpl,
       odometerKm: _odometerKm ?? 0,
       currentFuelLiters: _currentFuelLiters,
       lastOilChange: _lastOilChange,
@@ -260,6 +295,9 @@ class BikeOnboardingController extends ChangeNotifier {
     _odometerKm = null;
     _currentFuelLiters = null;
     _fuelAverageKmpl = null;
+    _cityKmpl = null;
+    _highwayKmpl = null;
+    _offroadKmpl = null;
     _lastOilChange = const ServiceRecord(
       mode: TrackingMode.byDistance,
       km: 3200,

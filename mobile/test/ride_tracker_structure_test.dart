@@ -4278,7 +4278,7 @@ void main() {
         expect(
           log,
           contains(
-            'AndroidSettings(acc=bestForNavigation, dist=0m, interval=1000ms, forceLocMgr=false, fgNotif=false)',
+            'AndroidSettings(acc=bestForNavigation, dist=0m, interval=1000ms, forceLocMgr=false, fgNotif=true)',
           ),
         );
         expect(log, contains('[STREAM] first_fix | owner=native | mode=tracking | delay='));

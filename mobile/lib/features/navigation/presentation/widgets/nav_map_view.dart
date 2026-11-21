@@ -17,6 +17,7 @@ class NavMapView extends StatelessWidget {
     required this.mapController,
     this.tileProvider,
     this.onTapMap,
+    this.onMapReady,
     this.onPositionChanged,
     super.key,
   });
@@ -25,6 +26,7 @@ class NavMapView extends StatelessWidget {
   final MapController mapController;
   final TileProvider? tileProvider;
   final VoidCallback? onTapMap;
+  final VoidCallback? onMapReady;
   final PositionCallback? onPositionChanged;
 
   static const String _osmStandardUrl =
@@ -54,22 +56,26 @@ class NavMapView extends StatelessWidget {
             ? controller.smoothedHeadingDegrees
             : (controller.currentHeading ?? controller.smoothedHeadingDegrees));
 
-    // Use cameraCenter which positions camera using GPS, destination, or Lahore fallback
-    final initialCenter = controller.cameraCenter;
+    // Use the shared camera center/zoom so switching between Maps and Mechanics
+    // preserves the user's current view.
+    final initialCenter = controller.sharedCameraCenter;
 
     return FlutterMap(
       mapController: mapController,
       options: MapOptions(
         initialCenter: initialCenter,
-        initialZoom: 15.0,
+        initialZoom: controller.sharedCameraZoom,
         initialRotation: controller.mapRotationDegrees,
         minZoom: 3.0,
         maxZoom: 19.0,
+        onMapReady: onMapReady,
         onTap: (_, _) => onTapMap?.call(),
         onPositionChanged: (pos, hasGesture) {
-          if (hasGesture) {
-            controller.markUserPanned();
-          }
+          controller.updateCameraState(
+            pos.center,
+            pos.zoom,
+            fromUserGesture: hasGesture,
+          );
           onPositionChanged?.call(pos, hasGesture);
         },
         onMapEvent: (event) {

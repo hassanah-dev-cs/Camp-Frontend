@@ -57,8 +57,42 @@ class _NavigationMapScreenState extends State<NavigationMapScreen>
   late final LocationService _locationService;
   late final MapController _mapController;
   bool _ownsController = false;
-  bool _hasCenteredOnInitialPosition = false;
+  bool _isMapReady = false;
+  bool _autoCenterScheduled = false;
   bool _hasOpenedInitialDestination = false;
+
+  /// Whether Maps should perform its one-time idle auto-center onto the rider.
+  bool get _canAutoCenterIdle =>
+      _isMapReady &&
+      !_controller.hasAutoCenteredOnOpen &&
+      _controller.isScreenCentered &&
+      !_controller.permissionDenied &&
+      _controller.isLocationServiceEnabled &&
+      _controller.currentPosition != null &&
+      _controller.state == NavigationState.idle &&
+      _controller.destination == null &&
+      widget.initialDestination == null &&
+      !_hasOpenedInitialDestination &&
+      !FuelTrackerService.instance.isRiding;
+
+  void _scheduleAutoCenterIfNeeded() {
+    if (_autoCenterScheduled || !_canAutoCenterIdle) return;
+    _autoCenterScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _autoCenterScheduled = false;
+      if (!mounted || !_canAutoCenterIdle) return;
+      final target = _controller.currentPosition!.toLatLng();
+      _controller.markAutoCenteredOnOpen(
+        target,
+        zoom: NavigationController.defaultMapZoom,
+      );
+      _mapController.moveAndRotate(
+        target,
+        NavigationController.defaultMapZoom,
+        0.0,
+      );
+    });
+  }
 
   @override
   void initState() {
@@ -88,8 +122,7 @@ class _NavigationMapScreenState extends State<NavigationMapScreen>
         _hasOpenedInitialDestination = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
-            _controller.openRoutePreview(dest);
-            _fitRouteBounds();
+            _previewDestination(dest);
           }
         });
       }
@@ -115,11 +148,45 @@ class _NavigationMapScreenState extends State<NavigationMapScreen>
     }
   }
 
-  void _openDefaultDirections() {
-    if (_controller.savedPlaces.isNotEmpty) {
-      final destination = _controller.savedPlaces.first;
-      _controller.openRoutePreview(destination);
+  /// Shows the standard floating refusal snackbar when route preview is blocked
+  /// because turn-by-turn navigation is already active.
+  void _showNavigationActiveRefusal([String? message]) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            message ?? 'Finish or stop your current navigation first',
+          ),
+          backgroundColor: AppColors.darkCharcoal,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
+  /// Opens a route preview through [NavigationController.previewRoute] and
+  /// fits the camera to the resulting route polyline once available.
+  /// Shows a clear refusal message if active navigation blocks the preview.
+  Future<void> _previewDestination(PlaceSearchResult destination) async {
+    final result = await _controller.previewRoute(destination);
+    if (!mounted) return;
+    if (result.isSuccess) {
       _fitRouteBounds();
+    } else if (result.status == RoutePreviewStatus.navigationAlreadyActive) {
+      _showNavigationActiveRefusal(result.errorMessage);
+    }
+  }
+
+  void _openDefaultDirections() {
+    // Check active navigation first so a refusal never falls through to the
+    // empty-saved-places hint.
+    if (_controller.state == NavigationState.navigating) {
+      _showNavigationActiveRefusal();
+      return;
+    }
+    if (_controller.savedPlaces.isNotEmpty) {
+      _previewDestination(_controller.savedPlaces.first);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -213,22 +280,19 @@ class _NavigationMapScreenState extends State<NavigationMapScreen>
 
         // Auto-center and rotate camera during navigation when in follow mode
         if (isNavigating && _controller.isScreenCentered) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              _mapController.moveAndRotate(
-                _controller.cameraCenterForViewportHeight(viewportHeight),
-                _controller.targetZoom,
-                _controller.mapRotationDegrees,
-              );
-            }
-          });
-        } else if (!_hasCenteredOnInitialPosition && _controller.currentPosition != null) {
-          _hasCenteredOnInitialPosition = true;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && _controller.state == NavigationState.idle) {
-              _mapController.moveAndRotate(_controller.cameraCenter, 15.0, 0.0);
-            }
-          });
+          if (_isMapReady) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _isMapReady) {
+                _mapController.moveAndRotate(
+                  _controller.cameraCenterForViewportHeight(viewportHeight),
+                  _controller.targetZoom,
+                  _controller.mapRotationDegrees,
+                );
+              }
+            });
+          }
+        } else {
+          _scheduleAutoCenterIfNeeded();
         }
 
         return PopScope(
@@ -249,6 +313,10 @@ class _NavigationMapScreenState extends State<NavigationMapScreen>
                     controller: _controller,
                     mapController: _mapController,
                     tileProvider: widget.tileProvider,
+                    onMapReady: () {
+                      _isMapReady = true;
+                      _scheduleAutoCenterIfNeeded();
+                    },
                     onTapMap: () {
                       if (_controller.state == NavigationState.arrived) {
                         _controller.dismissArrived();
@@ -284,10 +352,7 @@ class _NavigationMapScreenState extends State<NavigationMapScreen>
                               onOpenProfile: () {
                                 Navigator.of(context).pushNamed(CampRoutes.profile);
                               },
-                              onSelectPlace: (place) {
-                                _controller.openRoutePreview(place);
-                                _fitRouteBounds();
-                              },
+                              onSelectPlace: _previewDestination,
                             ),
 
                             // Location Permission Alert Banner

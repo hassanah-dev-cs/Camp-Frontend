@@ -15,6 +15,10 @@ class PostRideReport {
     this.flaggedIssues,
     String? routeTitle,
     this.source = 'manual',
+    this.trackedDistanceKm,
+    this.preRideOdometerKm,
+    this.terrainSplit,
+    this.isLegacyUnlabelled = false,
     this.startedAt,
     this.endedAt,
     this.createdAt,
@@ -43,6 +47,20 @@ class PostRideReport {
             ? (json['durationMinutes'] as num).toDouble() / 60.0
             : null);
 
+    final bool hasExplicitSplit = json.containsKey('terrainSplit');
+    Map<String, double>? parsedSplit;
+    if (hasExplicitSplit && json['terrainSplit'] is Map) {
+      final rawMap = json['terrainSplit'] as Map;
+      final temp = <String, double>{};
+      for (final entry in rawMap.entries) {
+        final numVal = entry.value;
+        if (numVal is num) {
+          temp[entry.key.toString()] = numVal.toDouble();
+        }
+      }
+      parsedSplit = normalizeTerrainSplit(temp);
+    }
+
     return PostRideReport(
       id: effectiveId,
       createdAt: createdUtc,
@@ -59,9 +77,81 @@ class PostRideReport {
       flaggedIssues: json['flaggedIssues'] as String?,
       routeTitle: json['routeTitle'] as String?,
       source: json['source'] as String? ?? 'manual',
+      trackedDistanceKm: (json['trackedDistanceKm'] as num?)?.toDouble(),
+      preRideOdometerKm: (json['preRideOdometerKm'] as num?)?.toDouble(),
+      terrainSplit: parsedSplit,
       startedAt: parseUtc(json['startedAt']),
       endedAt: parseUtc(json['endedAt']),
     );
+  }
+
+  /// Canonical terrain type keys used by [FuelEstimator].
+  static const String terrainCity = 'city';
+  static const String terrainHighway = 'highway';
+  static const String terrainOffroad = 'offroad';
+
+  /// Maps a raw terrain tag or key to one of [terrainCity], [terrainHighway],
+  /// or [terrainOffroad], or returns `null` if unrecognized.
+  static String? normalizeTerrainKey(String raw) {
+    final normalized = raw.trim().toLowerCase();
+    switch (normalized) {
+      case 'city':
+      case 'urban':
+        return terrainCity;
+      case 'highway':
+      case 'motorway':
+      case 'freeway':
+        return terrainHighway;
+      case 'off-road':
+      case 'offroad':
+      case 'off road':
+      case 'mountain':
+      case 'trail':
+      case 'gravel':
+      case 'dirt':
+        return terrainOffroad;
+      default:
+        return null;
+    }
+  }
+
+  /// Computes a normalized terrain split (summing to 1.0) from debrief [tags].
+  ///
+  /// - Single recognized choice -> 100% (`1.0`) to that terrain type.
+  /// - Multiple recognized choices -> equal shares across the distinct types.
+  /// - No recognized choice -> empty map (unlabelled).
+  static Map<String, double> splitFromTags(Iterable<String> tags) {
+    final types = <String>[];
+    for (final tag in tags) {
+      final canonical = normalizeTerrainKey(tag);
+      if (canonical != null && !types.contains(canonical)) {
+        types.add(canonical);
+      }
+    }
+    if (types.isEmpty) return const <String, double>{};
+    final share = 1.0 / types.length;
+    return Map<String, double>.unmodifiable({
+      for (final t in types) t: share,
+    });
+  }
+
+  /// Normalizes an explicit [raw] terrain split map so keys are canonical
+  /// (`city`, `highway`, `offroad`) and positive shares sum to `1.0`.
+  static Map<String, double> normalizeTerrainSplit(Map<String, double>? raw) {
+    if (raw == null || raw.isEmpty) return const <String, double>{};
+    final accum = <String, double>{};
+    for (final entry in raw.entries) {
+      final key = normalizeTerrainKey(entry.key);
+      final val = entry.value;
+      if (key != null && val.isFinite && val > 0) {
+        accum[key] = (accum[key] ?? 0.0) + val;
+      }
+    }
+    final total = accum.values.fold<double>(0.0, (a, b) => a + b);
+    if (total <= 0) return const <String, double>{};
+    return Map<String, double>.unmodifiable({
+      for (final entry in accum.entries) entry.key: entry.value / total,
+    });
   }
 
   /// Unique identifier for this report log.
@@ -104,6 +194,32 @@ class PostRideReport {
 
   /// Source provenance: 'tracked' (from FuelTrackerService) or 'manual' (from debrief).
   final String source;
+
+  /// Original live GPS-tracked distance (km) applied to the odometer for `'tracked'` rides.
+  final double? trackedDistanceKm;
+
+  /// Bike odometer reading (km) captured just before a `'tracked'` ride updated it live.
+  /// Used to ensure downward edits never push the odometer below the pre-ride baseline.
+  final double? preRideOdometerKm;
+
+  /// Optional explicit terrain split (`city`, `highway`, `offroad` -> share in `0..1`).
+  final Map<String, double>? terrainSplit;
+
+  /// True when loaded from legacy JSON that had no `terrainSplit` field.
+  final bool isLegacyUnlabelled;
+
+  /// Normalized terrain split (`city`, `highway`, `offroad` shares summing to `1.0`),
+  /// or empty map when the ride is unlabelled (including legacy rides).
+  Map<String, double> get effectiveTerrainSplit {
+    if (isLegacyUnlabelled) return const <String, double>{};
+    if (terrainSplit != null && terrainSplit!.isNotEmpty) {
+      return normalizeTerrainSplit(terrainSplit);
+    }
+    return splitFromTags(terrainTags);
+  }
+
+  /// Whether this ride has a city / highway / offroad label or split for fuel estimation.
+  bool get isTerrainLabelled => effectiveTerrainSplit.isNotEmpty;
 
   /// Wall-clock timestamp when tracking started (optional).
   final DateTime? startedAt;
@@ -161,22 +277,38 @@ class PostRideReport {
     String? flaggedIssues,
     String? routeTitle,
     String? source,
+    double? trackedDistanceKm,
+    double? preRideOdometerKm,
+    Map<String, double>? terrainSplit,
+    bool? isLegacyUnlabelled,
     DateTime? startedAt,
     DateTime? endedAt,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
+    final nextTags = terrainTags ?? this.terrainTags;
+    final nextSplit = terrainSplit ??
+        (terrainTags != null ? splitFromTags(terrainTags) : this.terrainSplit);
+    final nextLegacyUnlabelled = isLegacyUnlabelled ??
+        ((terrainTags != null || terrainSplit != null)
+            ? false
+            : this.isLegacyUnlabelled);
+
     return PostRideReport(
       id: id ?? this.id,
       bikeId: bikeId ?? this.bikeId,
       date: date ?? this.date,
       distanceKm: distanceKm ?? this.distanceKm,
       durationHours: durationHours ?? this.durationHours,
-      terrainTags: terrainTags ?? this.terrainTags,
+      terrainTags: nextTags,
       notes: notes ?? this.notes,
       flaggedIssues: flaggedIssues ?? this.flaggedIssues,
       routeTitle: routeTitle ?? explicitRouteTitle,
       source: source ?? this.source,
+      trackedDistanceKm: trackedDistanceKm ?? this.trackedDistanceKm,
+      preRideOdometerKm: preRideOdometerKm ?? this.preRideOdometerKm,
+      terrainSplit: nextSplit,
+      isLegacyUnlabelled: nextLegacyUnlabelled,
       startedAt: startedAt ?? this.startedAt,
       endedAt: endedAt ?? this.endedAt,
       createdAt: createdAt ?? this.createdAt,
@@ -199,6 +331,9 @@ class PostRideReport {
           flaggedIssues == other.flaggedIssues &&
           explicitRouteTitle == other.explicitRouteTitle &&
           source == other.source &&
+          trackedDistanceKm == other.trackedDistanceKm &&
+          preRideOdometerKm == other.preRideOdometerKm &&
+          mapEquals(effectiveTerrainSplit, other.effectiveTerrainSplit) &&
           startedAt == other.startedAt &&
           endedAt == other.endedAt;
 
@@ -214,13 +349,19 @@ class PostRideReport {
         flaggedIssues,
         explicitRouteTitle,
         source,
+        trackedDistanceKm,
+        preRideOdometerKm,
+        Object.hashAll(
+          effectiveTerrainSplit.entries
+              .map((e) => Object.hash(e.key, e.value)),
+        ),
         startedAt,
         endedAt,
       );
 
   @override
   String toString() =>
-      'PostRideReport(id: $id, bike: $bikeId, title: $routeTitle, dist: ${distanceKm}km, duration: ${durationHours}h, source: $source, terrain: $terrainTags)';
+      'PostRideReport(id: $id, bike: $bikeId, title: $routeTitle, dist: ${distanceKm}km, tracked: ${trackedDistanceKm}km, duration: ${durationHours}h, source: $source, terrain: $terrainTags)';
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -231,10 +372,13 @@ class PostRideReport {
         'distanceKm': distanceKm,
         'durationHours': durationHours,
         'terrainTags': terrainTags,
+        'terrainSplit': effectiveTerrainSplit,
         'notes': notes,
         'flaggedIssues': flaggedIssues,
         'routeTitle': explicitRouteTitle,
         'source': source,
+        if (trackedDistanceKm != null) 'trackedDistanceKm': trackedDistanceKm,
+        if (preRideOdometerKm != null) 'preRideOdometerKm': preRideOdometerKm,
         'startedAt': startedAt?.toUtc().toIso8601String(),
         'endedAt': endedAt?.toUtc().toIso8601String(),
       };

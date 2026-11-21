@@ -21,6 +21,7 @@ import '../../../dashboard/domain/profile_stats.dart';
 import '../../../dashboard/presentation/widgets/app_drawer_widget.dart';
 import '../../../garage/controllers/active_bike_controller.dart';
 import '../../../maintenance/controllers/post_ride_report_controller.dart';
+import '../../../navigation/domain/location_service.dart';
 import '../../controllers/settings_controller.dart';
 import '../widgets/settings_controls.dart';
 import '../widgets/settings_row_widget.dart';
@@ -32,11 +33,15 @@ class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
     this.isDebugMode = kDebugMode,
+    this.locationService,
   });
 
   /// Whether debug-only features (such as tracking diagnostics) should be presented.
   /// Defaults to [kDebugMode] and can be overridden in widget tests.
   final bool isDebugMode;
+
+  /// Optional [LocationService] used to open device app settings from the tips card.
+  final LocationService? locationService;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -44,6 +49,9 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  LocationService get _locationService =>
+      widget.locationService ?? const GeolocatorLocationService();
 
   static const double _kNavBottomMargin = 24.0;
   static const double _kScrollBottomPadding = 120.0;
@@ -732,6 +740,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                               const SizedBox(height: AppColors.cardGap),
 
+                              // 4b. Card "RIDE TRACKING TIPS"
+                              _buildRideTrackingTipsCard(),
+
+                              const SizedBox(height: AppColors.cardGap),
+
                               // 5. Card "STORAGE & DATA"
                               _buildStorageCard(settings),
 
@@ -1057,6 +1070,112 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             onTap: () => _showFuelPriceDialog(settings),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── 4b. Card "RIDE TRACKING TIPS" ─────────────────────────────────────────
+  Widget _buildRideTrackingTipsCard() {
+    const tips = <String>[
+      'Google Location Accuracy on — Turn on Google Location Accuracy in system location settings for faster GPS locks.',
+      'Battery saver off — Keep Battery saver off while riding so Android does not pause background GPS updates.',
+      'CAMP set to "No restrictions" in battery settings — Allow unrestricted battery usage so tracking continues when the screen is locked.',
+      'Autostart on for Xiaomi — On Xiaomi (MIUI / HyperOS) phones, turn on Autostart for CAMP in app settings.',
+      'Precise location on — Grant Precise location permission for accurate ride distance and navigation.',
+    ];
+
+    return CampCard(
+      color: Colors.white.withValues(alpha: 0.92),
+      borderRadius: AppColors.radiusCard,
+      shadows: AppColors.skeuRaised,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SettingsCardHeader(
+            icon: Icons.gps_fixed_rounded,
+            title: 'RIDE TRACKING TIPS',
+          ),
+          Text(
+            'Ride tracking tips',
+            style: GoogleFonts.manrope(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: AppColors.darkCharcoal,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Check these phone settings if tracking pauses when the screen locks:',
+            style: GoogleFonts.manrope(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: AppColors.mutedText,
+            ),
+          ),
+          const SizedBox(height: 10),
+          for (final tip in tips)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 5),
+                    child: Icon(
+                      Icons.circle,
+                      size: 5,
+                      color: AppColors.tacticalOrange,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      tip,
+                      style: GoogleFonts.manrope(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.darkCharcoal,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 6),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              key: const ValueKey('settings_open_app_settings_button'),
+              onPressed: () {
+                _locationService.openAppSettings();
+              },
+              icon: const Icon(
+                Icons.settings_outlined,
+                size: 16,
+                color: AppColors.tacticalOrangeDark,
+              ),
+              label: Text(
+                'Open app settings',
+                style: GoogleFonts.manrope(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.tacticalOrangeDark,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(
+                  color: AppColors.tacticalOrange.withValues(alpha: 0.45),
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppColors.radiusPill),
+                ),
+                padding: const EdgeInsets.symmetric(vertical: 10),
+              ),
+            ),
           ),
         ],
       ),

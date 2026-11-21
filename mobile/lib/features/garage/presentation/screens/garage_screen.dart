@@ -292,7 +292,7 @@ class GarageScreen extends StatelessWidget {
     final String fuelText = liters == null
         ? 'Set fuel level'
         : (rangeKm != null
-            ? '${liters.toStringAsFixed(1)} / ${tankCap?.toStringAsFixed(0) ?? '--'} L  •  about ${rangeKm.round()} km range'
+            ? '${liters.toStringAsFixed(1)} / ${tankCap?.toStringAsFixed(0) ?? '--'} L  •  Approx. ${rangeKm.round()} km range'
             : '${liters.toStringAsFixed(1)} / ${tankCap?.toStringAsFixed(0) ?? '--'} L');
 
     final bikeReports =

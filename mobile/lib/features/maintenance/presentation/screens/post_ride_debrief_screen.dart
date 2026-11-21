@@ -98,18 +98,19 @@ class _PostRideDebriefScreenState extends State<PostRideDebriefScreen> {
   }
 
   String _odometerImpactNote() {
-    if (widget.initialReport?.source == 'tracked') {
-      return 'Distance already added to odometer live';
-    }
     final distanceText = _distanceController.text.trim();
     final entered = double.tryParse(distanceText) ?? 0.0;
     if (widget.initialReport != null) {
       final diff = entered - widget.initialReport!.distanceKm;
-      if (diff == 0) {
-        return 'Odometer already includes this ride';
+      if (diff.abs() <= 1e-6) {
+        return widget.initialReport!.isTracked
+            ? 'Distance already added to odometer live'
+            : 'Odometer already includes this ride';
       }
-      final diffStr =
-          diff > 0 ? '+${diff.toStringAsFixed(0)}' : diff.toStringAsFixed(0);
+      final formattedAbs = diff.abs() == diff.abs().roundToDouble()
+          ? diff.abs().toStringAsFixed(0)
+          : diff.abs().toStringAsFixed(1);
+      final diffStr = diff > 0 ? '+$formattedAbs' : '-$formattedAbs';
       return 'Will adjust odometer by $diffStr km';
     }
     final kmStr = entered > 0
@@ -145,33 +146,37 @@ class _PostRideDebriefScreenState extends State<PostRideDebriefScreen> {
         'unknown-bike';
 
     if (widget.initialReport != null) {
-      // Update existing report in-place, preserving source and original creation timestamps
-      final updated = widget.initialReport!.copyWith(
+      final previousReport = widget.initialReport!;
+      final tagsList = _selectedTerrainTags.toList();
+      // Update existing report in-place, preserving source and tracked baseline.
+      final updated = previousReport.copyWith(
         date: _selectedDate,
         distanceKm: distance,
         durationHours: duration,
-        terrainTags: _selectedTerrainTags.toList(),
+        terrainTags: tagsList,
+        terrainSplit: PostRideReport.splitFromTags(tagsList),
+        isLegacyUnlabelled: false,
         notes: notesText.isNotEmpty ? notesText : null,
         updatedAt: DateTime.now().toUtc(),
       );
       PostRideReportController.instance.updateReport(updated);
 
-      // Only adjust odometer if this was a manual report! Tracked reports never touch odometer.
-      if (widget.initialReport!.source != 'tracked') {
-        final diff = distance - widget.initialReport!.distanceKm;
-        if (diff > 0) {
-          FuelTrackerService.instance.applyDistanceToBike(
-            bikeId: targetBikeId,
-            distanceKm: diff,
-          );
-        } else if (diff < 0) {
-          FuelTrackerService.instance.subtractDistanceFromBike(
-            bikeId: targetBikeId,
-            kmToRemove: -diff,
-          );
-        }
-      }
+      // Reconcile only the delta on the bike odometer for both tracked and
+      // manual rides (clamped to pre-ride baseline for tracked rides).
+      FuelTrackerService.instance.adjustOdometerForReportEdit(
+        previousReport: previousReport,
+        newDistanceKm: distance,
+        bikeId: targetBikeId,
+      );
     } else {
+      final targetBike =
+          ActiveBikeController.instance.getBikeById(targetBikeId) ??
+              ActiveBikeController.instance.activeBike;
+      final preRideOdo = targetBike != null
+          ? (targetBike.preciseOdometerKm ?? targetBike.odometerKm.toDouble())
+          : null;
+      final tagsList = _selectedTerrainTags.toList();
+
       // Create new manual report
       final report = PostRideReport(
         id: 'rep-${DateTime.now().millisecondsSinceEpoch}',
@@ -179,7 +184,9 @@ class _PostRideDebriefScreenState extends State<PostRideDebriefScreen> {
         date: _selectedDate,
         distanceKm: distance,
         durationHours: duration,
-        terrainTags: _selectedTerrainTags.toList(),
+        terrainTags: tagsList,
+        terrainSplit: PostRideReport.splitFromTags(tagsList),
+        preRideOdometerKm: preRideOdo,
         notes: notesText.isNotEmpty ? notesText : null,
         source: 'manual',
         createdAt: DateTime.now().toUtc(),

@@ -66,7 +66,7 @@ class _NavSearchBarState extends State<NavSearchBar> {
     widget.controller.clearSearch();
   }
 
-  void _selectPlace(PlaceSearchResult place) {
+  Future<void> _selectPlace(PlaceSearchResult place) async {
     _textController.text = place.name;
     _focusNode.unfocus();
     widget.controller.clearSearch();
@@ -77,7 +77,22 @@ class _NavSearchBarState extends State<NavSearchBar> {
     if (widget.onSelectPlace != null) {
       widget.onSelectPlace!(place);
     } else {
-      widget.controller.openRoutePreview(place);
+      final result = await widget.controller.previewRoute(place);
+      if (mounted &&
+          result.status == RoutePreviewStatus.navigationAlreadyActive) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                result.errorMessage ??
+                    'Finish or stop your current navigation first',
+              ),
+              backgroundColor: AppColors.darkCharcoal,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+      }
     }
   }
 

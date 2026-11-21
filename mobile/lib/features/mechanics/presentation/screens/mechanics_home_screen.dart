@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -8,8 +8,12 @@ import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/utils/keyboard_visibility.dart';
 import '../../../../core/widgets/widgets.dart';
+import '../../../navigation/controllers/current_place_controller.dart';
+import '../../../navigation/controllers/navigation_controller.dart';
 import '../../../navigation/domain/geocoding_service.dart';
+import '../../../navigation/domain/location_service.dart';
 import '../../../navigation/domain/roadside_map_models.dart';
+import '../../../navigation/presentation/widgets/nav_active_navigation_overlay.dart';
 import '../../../navigation/presentation/widgets/topographic_map_canvas.dart';
 import '../../controllers/mechanic_controller.dart';
 import '../../domain/mechanic_model.dart';
@@ -27,11 +31,19 @@ class MechanicsHomeScreen extends StatefulWidget {
     super.key,
     this.currentDateTime,
     this.geocodingService,
+    this.navigationController,
+    this.tileProvider,
   });
 
   /// Optional fixed time for deterministic testing of opening hours.
   final DateTime? currentDateTime;
   final GeocodingService? geocodingService;
+
+  /// Optional shared navigation controller (defaults to [NavigationController.instance]).
+  final NavigationController? navigationController;
+
+  /// Optional tile provider forwarded to the embedded Mechanics map.
+  final TileProvider? tileProvider;
 
   @override
   State<MechanicsHomeScreen> createState() => _MechanicsHomeScreenState();
@@ -53,9 +65,32 @@ class _MechanicsHomeScreenState extends State<MechanicsHomeScreen>
   CampTab _currentTab = CampTab.mechanics;
   final TextEditingController _searchController = TextEditingController();
   late final GeocodingService _geocodingService;
-  double? _userLatitude;
-  double? _userLongitude;
+  String? _selectedMapMechanicId;
   late DateTime _screenNow;
+
+  NavigationController get _navController =>
+      widget.navigationController ?? NavigationController.instance;
+
+  /// Verified rider GPS fix from the shared navigation/place controllers, or
+  /// null when permission is denied or location services are off.
+  PositionData? get _riderPosition {
+    final navPos = _navController.currentPosition;
+    if (navPos != null &&
+        !_navController.permissionDenied &&
+        _navController.isLocationServiceEnabled) {
+      return navPos;
+    }
+    final place = CurrentPlaceController.instance;
+    if (!place.isLocationOff &&
+        place.isPermissionGranted &&
+        place.lastKnownPosition != null) {
+      return place.lastKnownPosition;
+    }
+    return null;
+  }
+
+  double? get _riderLatitude => _riderPosition?.latitude;
+  double? get _riderLongitude => _riderPosition?.longitude;
 
   int get _openNowCount {
     return MechanicController.instance.mechanics.where((m) {
@@ -105,34 +140,13 @@ class _MechanicsHomeScreenState extends State<MechanicsHomeScreen>
     _geocodingService = widget.geocodingService ?? NominatimGeocodingService();
     _screenNow = widget.currentDateTime ?? DateTime.now();
     WidgetsBinding.instance.addObserver(this);
-    _fetchLocation();
   }
 
   Future<void> _handleRefresh() async {
     setState(() {
       _screenNow = widget.currentDateTime ?? DateTime.now();
     });
-    await _fetchLocation();
     await MechanicController.instance.load();
-  }
-
-  Future<void> _fetchLocation() async {
-    try {
-      final enabled = await Geolocator.isLocationServiceEnabled();
-      if (!enabled) return;
-      final perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
-        return;
-      }
-      final pos = await Geolocator.getLastKnownPosition() ??
-          await Geolocator.getCurrentPosition();
-      if (mounted) {
-        setState(() {
-          _userLatitude = pos.latitude;
-          _userLongitude = pos.longitude;
-        });
-      }
-    } catch (_) {}
   }
 
   @override
@@ -223,10 +237,9 @@ class _MechanicsHomeScreenState extends State<MechanicsHomeScreen>
       CampRoutes.navigationMap,
     );
     if (mounted) {
-      // Strictly open Mechanic Screen (Index 3)
+      // Strictly return to Mechanic Screen (Index 3) keeping the current view mode.
       setState(() {
         _currentTab = CampTab.mechanics;
-        _isListView = true;
       });
     }
   }
@@ -451,12 +464,14 @@ class _MechanicsHomeScreenState extends State<MechanicsHomeScreen>
                     child: Builder(
                       builder: (context) {
                         String? distStr;
+                        final riderLat = _riderLatitude;
+                        final riderLng = _riderLongitude;
                         if (mechanic.hasCoordinates &&
-                            _userLatitude != null &&
-                            _userLongitude != null) {
+                            riderLat != null &&
+                            riderLng != null) {
                           final km = computeStraightLineDistanceKm(
-                            lat1: _userLatitude!,
-                            lon1: _userLongitude!,
+                            lat1: riderLat,
+                            lon1: riderLng,
                             lat2: mechanic.latitude!,
                             lon2: mechanic.longitude!,
                           );
@@ -736,7 +751,11 @@ class _MechanicsHomeScreenState extends State<MechanicsHomeScreen>
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: MechanicController.instance,
+      listenable: Listenable.merge([
+        MechanicController.instance,
+        CurrentPlaceController.instance,
+        _navController,
+      ]),
       builder: (context, _) {
         return Scaffold(
           backgroundColor: AppColors.clay,
@@ -901,15 +920,17 @@ class _MechanicsHomeScreenState extends State<MechanicsHomeScreen>
         itemCount: mechanics.length,
         itemBuilder: (context, index) {
           final mechanic = mechanics[index];
+          final riderLat = _riderLatitude;
+          final riderLng = _riderLongitude;
           return MechanicCard(
             mechanic: mechanic,
-            userLatitude: _userLatitude,
-            userLongitude: _userLongitude,
+            userLatitude: riderLat,
+            userLongitude: riderLng,
             onTap: () => showMechanicDetailSheet(
               context,
               mechanic,
-              userLatitude: _userLatitude,
-              userLongitude: _userLongitude,
+              userLatitude: riderLat,
+              userLongitude: riderLng,
               onCallShop: () => _showCallModal(mechanic),
               onRouteGps: () => _showRouteModal(mechanic),
               onEdit: () => _navigateToEditMechanic(mechanic),
@@ -925,8 +946,105 @@ class _MechanicsHomeScreenState extends State<MechanicsHomeScreen>
     );
   }
 
+  Mechanic? _pickDefaultMechanicForMap() {
+    final filtered = _filteredMechanics;
+    final candidates =
+        filtered.isNotEmpty ? filtered : MechanicController.instance.mechanics;
+    if (candidates.isEmpty) return null;
+
+    final withCoords = candidates.where((m) => m.hasCoordinates).toList();
+    if (withCoords.isEmpty) return candidates.first;
+
+    final riderLat = _riderLatitude;
+    final riderLng = _riderLongitude;
+    if (riderLat == null || riderLng == null) {
+      return withCoords.first;
+    }
+
+    Mechanic nearest = withCoords.first;
+    var minDist = computeStraightLineDistanceKm(
+      lat1: riderLat,
+      lon1: riderLng,
+      lat2: nearest.latitude!,
+      lon2: nearest.longitude!,
+    );
+    for (int i = 1; i < withCoords.length; i++) {
+      final candidate = withCoords[i];
+      final d = computeStraightLineDistanceKm(
+        lat1: riderLat,
+        lon1: riderLng,
+        lat2: candidate.latitude!,
+        lon2: candidate.longitude!,
+      );
+      if (d < minDist) {
+        minDist = d;
+        nearest = candidate;
+      }
+    }
+    return nearest;
+  }
+
+  /// Opens the currently selected shop (or nearest shop in the active list)
+  /// externally in Google Maps using the documented shop URL with a `geo:`
+  /// intent fallback, or shows an honest message if nothing can open it.
+  Future<void> _openSelectedMechanicInGoogleMaps() async {
+    final all = MechanicController.instance.mechanics;
+    Mechanic? target;
+    if (_selectedMapMechanicId != null) {
+      for (final m in all) {
+        if (m.id == _selectedMapMechanicId) {
+          target = m;
+          break;
+        }
+      }
+    }
+    target ??= _pickDefaultMechanicForMap();
+
+    if (target == null) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No mechanic shop available to open in Google Maps'),
+          backgroundColor: AppColors.darkCharcoal,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    final url = NavigationController.buildGoogleMapsShopUrl(
+      latitude: target.latitude,
+      longitude: target.longitude,
+      name: target.name,
+      address: target.address,
+    );
+    if (url == null) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Shop location is unavailable for Google Maps'),
+          backgroundColor: AppColors.darkCharcoal,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    final geoFallback = NavigationController.buildGoogleMapsShopGeoUri(
+      latitude: target.latitude,
+      longitude: target.longitude,
+      name: target.name,
+      address: target.address,
+    );
+    await NavActiveNavigationOverlay.launchGoogleMaps(
+      context,
+      url,
+      fallbackUrl: geoFallback,
+    );
+  }
+
   Widget _buildMapView() {
-    final mechanicsWithCoords = MechanicController.instance.mechanics
+    final mechanicsWithCoords = _filteredMechanics
         .where((m) => m.hasCoordinates)
         .map((m) => RoadsideMechanic(
               id: m.id,
@@ -946,11 +1064,15 @@ class _MechanicsHomeScreenState extends State<MechanicsHomeScreen>
             ))
         .toList();
 
-    final center = _userLatitude != null && _userLongitude != null
-        ? LatLng(_userLatitude!, _userLongitude!)
-        : (mechanicsWithCoords.isNotEmpty
-            ? mechanicsWithCoords.first.location
-            : const LatLng(31.5204, 74.3587));
+    RoadsideMechanic? selectedRoadside;
+    if (_selectedMapMechanicId != null) {
+      for (final rm in mechanicsWithCoords) {
+        if (rm.id == _selectedMapMechanicId) {
+          selectedRoadside = rm;
+          break;
+        }
+      }
+    }
 
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 110),
@@ -968,8 +1090,18 @@ class _MechanicsHomeScreenState extends State<MechanicsHomeScreen>
         children: [
           Positioned.fill(
             child: TopographicMapCanvas(
-              initialCenter: center,
+              navigationController: _navController,
+              riderLocation: _riderPosition?.toLatLng(),
+              tileProvider: widget.tileProvider,
+              selectedFilter: _selectedFilter,
               mechanics: mechanicsWithCoords,
+              selectedMechanic: selectedRoadside,
+              onMechanicTapped: (rm) {
+                setState(() {
+                  _selectedMapMechanicId = rm.id;
+                });
+              },
+              onOpenGoogleMaps: _openSelectedMechanicInGoogleMaps,
             ),
           ),
           Positioned(

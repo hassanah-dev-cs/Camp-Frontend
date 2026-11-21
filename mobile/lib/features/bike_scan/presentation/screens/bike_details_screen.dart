@@ -81,6 +81,9 @@ class _BikeDetailsScreenState extends State<BikeDetailsScreen> {
       _controller.setCarburetorType(b.carburetorType);
       _controller.setFuelTankCapacity(b.fuelTankCapacityLiters);
       _controller.setFuelAverageKmpl(b.fuelAverageKmPerLiter);
+      _controller.setCityKmpl(b.cityKmPerLiter);
+      _controller.setHighwayKmpl(b.highwayKmPerLiter);
+      _controller.setOffroadKmpl(b.offroadKmPerLiter);
       _controller.setOdometerKm(b.odometerKm);
       _controller.setCurrentFuelLiters(b.currentFuelLiters);
       if (b.lastOilChange != null) _controller.setLastOilChange(b.lastOilChange!);
@@ -221,6 +224,9 @@ class _BikeDetailsScreenState extends State<BikeDetailsScreen> {
         carburetorType: completedBike.carburetorType,
         fuelTankCapacityLiters: completedBike.fuelTankCapacityLiters,
         fuelAverageKmPerLiter: completedBike.fuelAverageKmPerLiter,
+        cityKmPerLiter: completedBike.cityKmPerLiter,
+        highwayKmPerLiter: completedBike.highwayKmPerLiter,
+        offroadKmPerLiter: completedBike.offroadKmPerLiter,
         odometerKm: newOdo,
         preciseOdometerKm: newOdo.toDouble(),
         fuelLevelOdometerKm: adjustedBaseOdo,

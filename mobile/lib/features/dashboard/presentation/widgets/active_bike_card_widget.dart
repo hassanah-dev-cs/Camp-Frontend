@@ -11,6 +11,7 @@ import '../../../garage/domain/fuel_estimator.dart';
 import '../../../garage/presentation/widgets/update_fuel_sheet.dart';
 import '../../../garage/services/fuel_tracker_service.dart';
 import '../../../maintenance/controllers/maintenance_controller.dart';
+import '../../../maintenance/controllers/post_ride_report_controller.dart';
 import '../../../maintenance/domain/maintenance_prediction_engine.dart';
 import 'ride_summary_sheet.dart';
 
@@ -58,6 +59,7 @@ class _ActiveBikeCardWidgetState extends State<ActiveBikeCardWidget>
         ActiveBikeController.instance,
         FuelTrackerService.instance,
         MaintenanceController.instance,
+        PostRideReportController.instance,
       ]),
       builder: (context, _) {
         final bike = ActiveBikeController.instance.activeBike;
@@ -138,7 +140,7 @@ class _ActiveBikeCardWidgetState extends State<ActiveBikeCardWidget>
         final String fuelText = liters == null
             ? 'Set fuel level'
             : (rangeKm != null
-                ? '${liters.toStringAsFixed(1)} / ${tankCap?.toStringAsFixed(0) ?? '--'} L  •  about ${rangeKm.round()} km range'
+                ? '${liters.toStringAsFixed(1)} / ${tankCap?.toStringAsFixed(0) ?? '--'} L  •  Approx. ${rangeKm.round()} km range'
                 : '${liters.toStringAsFixed(1)} / ${tankCap?.toStringAsFixed(0) ?? '--'} L');
 
         return ConstrainedBox(
@@ -275,49 +277,63 @@ class _ActiveBikeCardWidgetState extends State<ActiveBikeCardWidget>
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 10,
-                          height: 10,
-                          decoration: BoxDecoration(
-                            color: fuelTracker.isRiding
-                                ? const Color(0xFF10B981)
-                                : AppColors.mutedText,
-                            shape: BoxShape.circle,
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 10,
+                            height: 10,
+                            decoration: BoxDecoration(
+                              color: fuelTracker.isRiding
+                                  ? const Color(0xFF10B981)
+                                  : AppColors.mutedText,
+                              shape: BoxShape.circle,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              fuelTracker.isRiding
-                                  ? 'RIDE IN PROGRESS'
-                                  : 'RIDE TRACKER',
-                              style: GoogleFonts.manrope(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                color: AppColors.darkCharcoal,
-                                letterSpacing: 0.5,
-                              ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  fuelTracker.isRiding
+                                      ? 'RIDE IN PROGRESS'
+                                      : 'RIDE TRACKER',
+                                  style: GoogleFonts.manrope(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.darkCharcoal,
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                                Text(
+                                  fuelTracker.isRiding
+                                      ? (fuelTracker.hasNoLocationUpdates
+                                          ? 'No location updates'
+                                          : '${fuelTracker.rideDistanceKm.toStringAsFixed(1)} km tracked')
+                                      : 'Distance & fuel estimate',
+                                  style: GoogleFonts.manrope(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.mutedText,
+                                  ),
+                                ),
+                                if (!fuelTracker.isRiding)
+                                  Text(
+                                    FuelTrackerService.notificationPermissionRationale,
+                                    style: GoogleFonts.manrope(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w500,
+                                      color: AppColors.mutedText,
+                                    ),
+                                  ),
+                              ],
                             ),
-                            Text(
-                              fuelTracker.isRiding
-                                  ? (fuelTracker.hasNoLocationUpdates
-                                      ? 'No location updates'
-                                      : '${fuelTracker.rideDistanceKm.toStringAsFixed(1)} km tracked')
-                                  : 'Distance & fuel estimate',
-                              style: GoogleFonts.manrope(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.mutedText,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
+                          ),
+                        ],
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: fuelTracker.isRiding
@@ -356,6 +372,37 @@ class _ActiveBikeCardWidgetState extends State<ActiveBikeCardWidget>
                   ],
                 ),
               ),
+
+              if (fuelTracker.notificationWarningMessage != null) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppColors.tacticalOrange.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                        color: AppColors.tacticalOrange.withValues(alpha: 0.4)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.notifications_off_outlined,
+                          size: 16, color: AppColors.tacticalOrangeDark),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          fuelTracker.notificationWarningMessage!,
+                          style: GoogleFonts.manrope(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.tacticalOrangeDark,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
 
               if (fuelTracker.locationErrorMessage != null) ...[
                 const SizedBox(height: 10),
@@ -489,6 +536,17 @@ class _ActiveBikeCardWidgetState extends State<ActiveBikeCardWidget>
                   ),
                 ),
               ),
+              if (FuelEstimator.hasUnlabelledRidesSinceFuelSet(bike)) ...[
+                const SizedBox(height: 6),
+                Text(
+                  FuelEstimator.unlabelledRideHint,
+                  style: GoogleFonts.manrope(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.mutedText,
+                  ),
+                ),
+              ],
               const SizedBox(height: 6),
               Align(
                 alignment: Alignment.centerLeft,
