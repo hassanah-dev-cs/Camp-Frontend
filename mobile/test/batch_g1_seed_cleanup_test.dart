@@ -93,7 +93,7 @@ void main() {
       );
 
       // Persist raw mixed list and set active to seed
-      await store.writeJson(LocalStore.keyGarageBikes, [
+      await store.writeJson(LocalStore.keyBikes, [
         legacySeedBike.toJson(),
         realRiderBike.toJson(),
       ]);
@@ -111,7 +111,7 @@ void main() {
       expect(cleanedActiveId, isNull);
 
       // Verify repository re-saved the cleaned state
-      final reloadedRawBikes = (await store.readJson(LocalStore.keyGarageBikes) as List);
+      final reloadedRawBikes = (await store.readJson(LocalStore.keyBikes) as List);
       expect(reloadedRawBikes.length, 1);
       expect(reloadedRawBikes.first['id'], 'rider-bike-custom-01');
     });
@@ -301,7 +301,7 @@ void main() {
         nickname: 'GS #441',
       );
 
-      await store.writeJson(LocalStore.keyGarageBikes, [realBike.toJson()]);
+      await store.writeJson(LocalStore.keyBikes, [realBike.toJson()]);
 
       final bikes = await repo.loadBikes();
       expect(bikes.length, 1);

@@ -102,6 +102,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
   }
 
   Future<void> _handleRegister() async {
+    if (_isLoading) return;
     setState(() {
       _isLoading = true;
       _errorMessage = null;

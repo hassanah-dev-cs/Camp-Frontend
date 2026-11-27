@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/data/app_repositories.dart';
 import '../../../core/data/maintenance_repository.dart';
 import '../../../core/data/service_visit_repository.dart';
+import '../../../core/utils/id_generator.dart';
 import '../../../core/widgets/app_messenger.dart';
 import '../../garage/controllers/active_bike_controller.dart';
 import '../../garage/domain/bike_model.dart';
@@ -76,7 +77,8 @@ class MaintenanceController extends ChangeNotifier {
     return List.unmodifiable(_customChecks[bikeId] ?? []);
   }
 
-  void resetForTesting() {
+  /// Clears all in-memory maintenance state (e.g. on sign-out) without touching disk.
+  void reset() {
     _schedules.clear();
     _harshConditions.clear();
     _carburetorOverrides.clear();
@@ -87,6 +89,8 @@ class MaintenanceController extends ChangeNotifier {
     _cachedDeletedExpenses.clear();
     notifyListeners();
   }
+
+  void resetForTesting() => reset();
 
   void _init() {
     ActiveBikeController.instance.addListener(_onActiveBikeChanged);
@@ -125,7 +129,8 @@ class MaintenanceController extends ChangeNotifier {
     String? createdExpenseId;
 
     if (item.cost != null && item.cost! > 0 && item.expenseId == null) {
-      final expId = 'exp-maint-${DateTime.now().millisecondsSinceEpoch}';
+      final expId = generateId('exp-maint');
+      final now = DateTime.now().toUtc();
       createdExpenseId = expId;
       final newExp = Expense(
         id: expId,
@@ -136,6 +141,8 @@ class MaintenanceController extends ChangeNotifier {
         maintenanceItemId: item.id,
         trackingMode: ExpenseTrackingMode.manualEntry,
         dateRecorded: DateTime.now(),
+        createdAt: now,
+        updatedAt: now,
       );
       TripBudgetController.instance.addExpense(newExp);
       itemToSave = item.copyWith(expenseId: expId);
@@ -199,7 +206,8 @@ class MaintenanceController extends ChangeNotifier {
           TripBudgetController.instance.addExpense(newExp);
         }
       } else {
-        final expId = 'exp-maint-${DateTime.now().millisecondsSinceEpoch}';
+        final expId = generateId('exp-maint');
+        final now = DateTime.now().toUtc();
         final newExp = Expense(
           id: expId,
           category: ExpenseCategory.service,
@@ -209,6 +217,8 @@ class MaintenanceController extends ChangeNotifier {
           maintenanceItemId: item.id,
           trackingMode: ExpenseTrackingMode.manualEntry,
           dateRecorded: DateTime.now(),
+          createdAt: now,
+          updatedAt: now,
         );
         TripBudgetController.instance.addExpense(newExp);
         finalUpdated = item.copyWith(expenseId: expId);
@@ -652,9 +662,10 @@ class MaintenanceController extends ChangeNotifier {
       ActiveBikeController.instance.updateBike(updatedBike);
     }
 
-    final String visitId = 'visit-${DateTime.now().millisecondsSinceEpoch}';
+    final now = DateTime.now().toUtc();
+    final String visitId = generateId('visit');
     final String? expId = (cost != null && cost > 0)
-        ? 'exp-${DateTime.now().millisecondsSinceEpoch}'
+        ? generateId('exp')
         : null;
 
     // Write a service visit record through ServiceVisitController
@@ -667,6 +678,8 @@ class MaintenanceController extends ChangeNotifier {
         cost: cost,
         expenseId: expId,
         note: 'Completed at ${odometerKm.round()} km',
+        createdAt: now,
+        updatedAt: now,
       );
       await ServiceVisitController.instance.addVisit(newVisit);
     } catch (_) {}
@@ -684,6 +697,8 @@ class MaintenanceController extends ChangeNotifier {
           maintenanceItemId: visitId,
           note: 'Marked service done at ${odometerKm.round()} km',
           trackingMode: ExpenseTrackingMode.manualEntry,
+          createdAt: now,
+          updatedAt: now,
         ),
       );
     }

@@ -1,6 +1,8 @@
 import '../../features/mechanics/domain/mechanic_model.dart';
 import '../storage/local_store.dart';
+import '../utils/id_generator.dart';
 import 'mechanic_repository.dart';
+import 'record_diff_helper.dart';
 
 class MechanicRepositoryLocal implements MechanicRepository {
   MechanicRepositoryLocal([LocalStore? store]) : _explicitStore = store;
@@ -58,7 +60,7 @@ class MechanicRepositoryLocal implements MechanicRepository {
         final mechanic = Mechanic.fromJson(map);
         if (mechanic.id.isEmpty || map['id'] == null || (map['id'] as String).isEmpty) {
           needsSave = true;
-          mechanics.add(mechanic.copyWith(id: 'mechanic_${DateTime.now().millisecondsSinceEpoch}_$i'));
+          mechanics.add(mechanic.copyWith(id: generateId('mech')));
         } else {
           if (map['createdAt'] == null || map['updatedAt'] == null) {
             needsSave = true;
@@ -78,18 +80,26 @@ class MechanicRepositoryLocal implements MechanicRepository {
   @override
   Future<void> saveMechanics(List<Mechanic> mechanics) async {
     final now = DateTime.now().toUtc();
-    final updated = mechanics.map((m) {
-      return m.copyWith(
-        id: m.effectiveId,
-        createdAt: m.effectiveCreatedAt,
-        updatedAt: now,
-      );
-    }).toList();
-
-    await _store.writeJson(
-      LocalStore.keyMechanics,
-      updated.map((m) => m.toJson()).toList(),
-    );
+    // Atomically stamp updatedAt only on newly added or modified mechanics.
+    await _store.writeJsonWith(LocalStore.keyMechanics, (previous) {
+      final storedById = indexStoredJsonList(previous);
+      final updated = mechanics.map((m) {
+        final prevJson = storedById[m.effectiveId];
+        final timestamps = resolveRecordTimestamps(
+          previousJson: prevJson,
+          nextJson: m.toJson(),
+          modelCreatedAt: m.createdAt,
+          modelUpdatedAt: m.updatedAt,
+          nowUtc: now,
+        );
+        return m.copyWith(
+          id: m.effectiveId,
+          createdAt: timestamps.createdAt,
+          updatedAt: timestamps.updatedAt,
+        );
+      }).toList();
+      return updated.map((m) => m.toJson()).toList();
+    });
   }
 
   @override

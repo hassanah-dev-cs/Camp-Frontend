@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../core/utils/id_generator.dart';
 import '../../garage/domain/bike_model.dart';
 import '../domain/bike_recognition_service.dart';
 
@@ -218,8 +219,9 @@ class BikeOnboardingController extends ChangeNotifier {
 
   /// Construct the immutable Bike model from current form state.
   Bike buildBike({String? id}) {
+    final now = DateTime.now().toUtc();
     return Bike(
-      id: id ?? 'bike-${DateTime.now().millisecondsSinceEpoch}',
+      id: id ?? generateId('bike'),
       make: _make,
       modelName: _modelName,
       modelYear: _modelYear,
@@ -241,6 +243,8 @@ class BikeOnboardingController extends ChangeNotifier {
       plateNumber: _plateNumber,
       color: _color,
       imagePath: _imagePath,
+      createdAt: id == null ? now : null,
+      updatedAt: now,
     );
   }
 

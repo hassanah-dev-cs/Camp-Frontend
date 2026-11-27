@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../core/utils/id_generator.dart';
+
 /// Fuel delivery system types for a motorcycle.
 enum FuelSystem {
   carburetor,
@@ -138,7 +140,7 @@ class Bike {
     final idStr = (json['id'] as String?)?.trim();
     final effectiveId = (idStr != null && idStr.isNotEmpty)
         ? idStr
-        : 'bike-${DateTime.now().millisecondsSinceEpoch}';
+        : generateId('bike');
 
     DateTime? parseUtc(dynamic val) {
       if (val == null) return null;

@@ -47,11 +47,16 @@ class MechanicController extends ChangeNotifier {
   /// Await completion of all pending storage writes.
   Future<void> flush() => _repository.flush();
 
+  /// Clears in-memory mechanics list (e.g. on sign-out) without touching disk.
+  void reset() {
+    _mechanics.clear();
+    notifyListeners();
+  }
+
   @visibleForTesting
   void resetForTesting() {
-    _mechanics.clear();
     _repository = AppRepositories.instance.mechanicRepository;
-    notifyListeners();
+    reset();
   }
 
   /// Load mechanics list from repository.

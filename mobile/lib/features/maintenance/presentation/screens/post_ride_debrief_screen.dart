@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../app/theme/app_colors.dart';
+import '../../../../core/utils/id_generator.dart';
 import '../../../../core/widgets/camp_app_bar.dart';
 import '../../../../core/widgets/camp_card.dart';
 import '../../../../core/widgets/inset_tile.dart';
@@ -179,7 +180,7 @@ class _PostRideDebriefScreenState extends State<PostRideDebriefScreen> {
 
       // Create new manual report
       final report = PostRideReport(
-        id: 'rep-${DateTime.now().millisecondsSinceEpoch}',
+        id: generateId('rep'),
         bikeId: targetBikeId,
         date: _selectedDate,
         distanceKm: distance,

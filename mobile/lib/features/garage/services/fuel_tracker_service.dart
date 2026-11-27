@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import '../../../core/data/app_repositories.dart';
 import '../../../core/data/in_progress_ride_model.dart';
 import '../../../core/data/in_progress_ride_repository.dart';
+import '../../../core/utils/id_generator.dart';
 import '../../maintenance/controllers/post_ride_report_controller.dart';
 import '../../maintenance/domain/post_ride_report.dart';
 import '../../navigation/domain/location_service.dart';
@@ -396,7 +397,7 @@ class FuelTrackerService extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
 
     final report = PostRideReport(
-      id: 'rep-${DateTime.now().millisecondsSinceEpoch}',
+      id: generateId('rep'),
       bikeId: bikeId,
       date: started,
       startedAt: started,
@@ -600,7 +601,7 @@ class FuelTrackerService extends ChangeNotifier with WidgetsBindingObserver {
     final durationHours =
         ended.difference(savedRide.startedAt).inSeconds / 3600.0;
     final report = PostRideReport(
-      id: 'rep-${DateTime.now().millisecondsSinceEpoch}',
+      id: generateId('rep'),
       bikeId: effectiveBikeId,
       date: savedRide.startedAt,
       startedAt: savedRide.startedAt,

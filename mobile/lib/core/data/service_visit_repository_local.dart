@@ -1,5 +1,6 @@
 import '../../features/maintenance/domain/service_visit_model.dart';
 import '../storage/local_store.dart';
+import 'record_diff_helper.dart';
 import 'service_visit_repository.dart';
 
 class ServiceVisitRepositoryLocal implements ServiceVisitRepository {
@@ -30,18 +31,26 @@ class ServiceVisitRepositoryLocal implements ServiceVisitRepository {
   @override
   Future<void> saveServiceVisits(List<ServiceVisit> visits) async {
     final now = DateTime.now().toUtc();
-    final updated = visits.map((v) {
-      return v.copyWith(
-        id: v.effectiveId,
-        createdAt: v.effectiveCreatedAt,
-        updatedAt: now,
-      );
-    }).toList();
-
-    await _store.writeJson(
-      LocalStore.keyServiceVisits,
-      updated.map((v) => v.toJson()).toList(),
-    );
+    // Atomically stamp updatedAt only on newly added or modified service visits.
+    await _store.writeJsonWith(LocalStore.keyServiceVisits, (previous) {
+      final storedById = indexStoredJsonList(previous);
+      final updated = visits.map((v) {
+        final prevJson = storedById[v.effectiveId];
+        final timestamps = resolveRecordTimestamps(
+          previousJson: prevJson,
+          nextJson: v.toJson(),
+          modelCreatedAt: v.createdAt,
+          modelUpdatedAt: v.updatedAt,
+          nowUtc: now,
+        );
+        return v.copyWith(
+          id: v.effectiveId,
+          createdAt: timestamps.createdAt,
+          updatedAt: timestamps.updatedAt,
+        );
+      }).toList();
+      return updated.map((v) => v.toJson()).toList();
+    });
   }
 
   @override

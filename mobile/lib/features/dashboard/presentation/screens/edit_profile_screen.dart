@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_theme.dart';
+import '../../../../core/utils/image_storage_helper.dart';
 import '../../../../core/widgets/widgets.dart';
 import '../../../auth/controllers/auth_controller.dart';
 import '../../controllers/profile_controller.dart';
@@ -94,10 +95,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         imageQuality: 85,
       );
       if (picked != null) {
-        setState(() {
-          _avatarPath = picked.path;
-        });
-        ProfileController.instance.setAvatarPath(picked.path);
+        final savedPath = await persistProfileAvatar(picked.path);
+        if (savedPath != null && mounted) {
+          setState(() {
+            _avatarPath = savedPath;
+          });
+          ProfileController.instance.setAvatarPath(savedPath);
+        }
       }
     } catch (e) {
       if (mounted) {

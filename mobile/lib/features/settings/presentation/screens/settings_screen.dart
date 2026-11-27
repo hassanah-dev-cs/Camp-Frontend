@@ -10,6 +10,7 @@ import '../../../../app/routes.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/constants/app_info.dart';
+import '../../../../core/sync/cloud_sync_service.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/camp_app_bar.dart';
 import '../../../../core/widgets/camp_bottom_nav.dart';
@@ -628,7 +629,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         ),
         content: Text(
-          'Are you sure you want to end your active rider session?',
+          'Are you sure you want to log out? This account\'s data stays saved on this phone, and other accounts cannot see it.',
           style: AppTextStyles.bodySecondary,
         ),
         actions: [
@@ -1196,6 +1197,59 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icon: Icons.folder_open_rounded,
             title: 'STORAGE & DATA',
           ),
+          ListenableBuilder(
+            listenable: CloudSyncService.instance,
+            builder: (context, _) {
+              final sync = CloudSyncService.instance;
+              final String subtitle;
+              if (sync.errorMessage != null) {
+                subtitle = sync.errorMessage!;
+              } else if (sync.isSyncing) {
+                subtitle = 'Syncing...';
+              } else if (sync.lastSyncedAt != null) {
+                subtitle = 'Last synced: ${sync.formattedLastSyncedAt}';
+              } else {
+                subtitle = 'Not synced yet';
+              }
+
+              return SettingsRowWidget(
+                icon: Icons.cloud_sync_outlined,
+                title: 'Cloud sync',
+                subtitle: subtitle,
+                trailing: TextButton(
+                  key: const ValueKey('settings_sync_now_button'),
+                  onPressed: sync.isSyncing
+                      ? null
+                      : () async {
+                          final ok = await sync.syncNow();
+                          if (!mounted) return;
+                          if (!ok && sync.errorMessage != null) {
+                            _showNotification(sync.errorMessage!);
+                          }
+                        },
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    'Sync now',
+                    style: GoogleFonts.manrope(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: sync.isSyncing
+                          ? AppColors.mutedLight
+                          : AppColors.tacticalOrangeDark,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+          const Divider(height: 1, color: Color(0x10000000)),
           SettingsRowWidget(
             icon: Icons.map_outlined,
             title: 'Offline Maps',

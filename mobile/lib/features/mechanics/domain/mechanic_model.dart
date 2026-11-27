@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../core/utils/id_generator.dart';
 
 /// Computes straight-line great-circle distance between two GPS coordinates using the Haversine formula:
 ///   a = sin²(Δlat/2) + cos(lat1) * cos(lat2) * sin²(Δlon/2)
@@ -81,7 +82,7 @@ class Mechanic {
     final rawId = json['id'] as String?;
     final effectiveId = (rawId != null && rawId.trim().isNotEmpty)
         ? rawId.trim()
-        : 'mechanic-${DateTime.now().millisecondsSinceEpoch}';
+        : generateId('mech');
 
     final createdUtc = parseUtc(json['createdAt']) ?? DateTime.now().toUtc();
     final updatedUtc = parseUtc(json['updatedAt']) ?? createdUtc;

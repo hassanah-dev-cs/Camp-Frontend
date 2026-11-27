@@ -1,7 +1,9 @@
 import '../../features/maintenance/domain/expense_model.dart';
 import '../../features/maintenance/domain/trip_budget_model.dart';
 import '../storage/local_store.dart';
+import '../utils/id_generator.dart';
 import 'finance_repository.dart';
+import 'record_diff_helper.dart';
 
 class FinanceRepositoryLocal implements FinanceRepository {
   FinanceRepositoryLocal([LocalStore? store]) : _explicitStore = store;
@@ -98,12 +100,27 @@ class FinanceRepositoryLocal implements FinanceRepository {
       return;
     }
 
-    final updated = budget.copyWith(
-      id: budget.effectiveId,
-      createdAt: budget.effectiveCreatedAt,
-      updatedAt: DateTime.now().toUtc(),
-    );
-    await _store.writeJson(LocalStore.keyTripBudget, updated.toJson());
+    final now = DateTime.now().toUtc();
+    await _store.writeJsonWith(LocalStore.keyTripBudget, (rawPrev) {
+      final prevJson = rawPrev is Map
+          ? (rawPrev is Map<String, dynamic>
+              ? rawPrev
+              : rawPrev.cast<String, dynamic>())
+          : null;
+      final timestamps = resolveRecordTimestamps(
+        previousJson: prevJson,
+        nextJson: budget.toJson(),
+        modelCreatedAt: budget.createdAt,
+        modelUpdatedAt: budget.updatedAt,
+        nowUtc: now,
+      );
+      final updated = budget.copyWith(
+        id: budget.effectiveId,
+        createdAt: timestamps.createdAt,
+        updatedAt: timestamps.updatedAt,
+      );
+      return updated.toJson();
+    });
   }
 
   @override
@@ -147,7 +164,7 @@ class FinanceRepositoryLocal implements FinanceRepository {
 
         if (expense.id.isEmpty || map['id'] == null || (map['id'] as String).isEmpty) {
           needsMigration = true;
-          expenses.add(expense.copyWith(id: 'expense_${DateTime.now().millisecondsSinceEpoch}_$i'));
+          expenses.add(expense.copyWith(id: generateId('exp')));
         } else {
           if (map['createdAt'] == null || map['updatedAt'] == null) {
             needsMigration = true;
@@ -167,18 +184,26 @@ class FinanceRepositoryLocal implements FinanceRepository {
   @override
   Future<void> saveExpenses(List<Expense> expenses) async {
     final now = DateTime.now().toUtc();
-    final updated = expenses.map((e) {
-      return e.copyWith(
-        id: e.effectiveId,
-        createdAt: e.effectiveCreatedAt,
-        updatedAt: now,
-      );
-    }).toList();
-
-    await _store.writeJson(
-      LocalStore.keyTripExpenses,
-      updated.map((e) => e.toJson()).toList(),
-    );
+    // Atomically stamp updatedAt only on newly added or modified expenses.
+    await _store.writeJsonWith(LocalStore.keyTripExpenses, (previous) {
+      final storedById = indexStoredJsonList(previous);
+      final updated = expenses.map((e) {
+        final prevJson = storedById[e.effectiveId];
+        final timestamps = resolveRecordTimestamps(
+          previousJson: prevJson,
+          nextJson: e.toJson(),
+          modelCreatedAt: e.createdAt,
+          modelUpdatedAt: e.updatedAt,
+          nowUtc: now,
+        );
+        return e.copyWith(
+          id: e.effectiveId,
+          createdAt: timestamps.createdAt,
+          updatedAt: timestamps.updatedAt,
+        );
+      }).toList();
+      return updated.map((e) => e.toJson()).toList();
+    });
   }
 
   @override

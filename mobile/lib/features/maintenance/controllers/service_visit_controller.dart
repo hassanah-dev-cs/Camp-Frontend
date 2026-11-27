@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/data/app_repositories.dart';
 import '../../../core/data/service_visit_repository.dart';
+import '../../../core/utils/id_generator.dart';
 import '../../../core/widgets/app_messenger.dart';
 import '../../garage/controllers/active_bike_controller.dart';
 import '../domain/expense_model.dart';
@@ -129,7 +130,7 @@ class ServiceVisitController extends ChangeNotifier {
             TripBudgetController.instance.addExpense(newExp);
           }
         } else {
-          final newExpId = 'exp-visit-${DateTime.now().millisecondsSinceEpoch}';
+          final newExpId = generateId('exp-visit');
           final newExp = Expense(
             id: newExpId,
             title: '${visit.shopName} Service',
@@ -326,7 +327,7 @@ class ServiceVisitController extends ChangeNotifier {
         final newExpId =
             (effectiveExpenseId != null && effectiveExpenseId.isNotEmpty)
                 ? effectiveExpenseId
-                : 'exp-visit-${DateTime.now().millisecondsSinceEpoch}';
+                : generateId('exp-visit');
         final newExp = Expense(
           id: newExpId,
           title: '${visit.shopName} Service',
@@ -363,6 +364,13 @@ class ServiceVisitController extends ChangeNotifier {
     );
 
     await updateVisit(updatedVisit, context);
+  }
+
+  /// Clears in-memory service visits (e.g. on sign-out) without touching disk.
+  void reset() {
+    _visits.clear();
+    _cachedDeletedExpenses.clear();
+    notifyListeners();
   }
 
   /// Load persisted service visits from storage.

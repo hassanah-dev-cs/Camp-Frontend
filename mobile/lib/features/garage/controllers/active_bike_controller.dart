@@ -177,8 +177,11 @@ class ActiveBikeController extends ChangeNotifier {
     final bikesToSave = List<Bike>.from(_bikes);
     final activeIdToSave = _activeBikeId;
     try {
-      await repo.saveBikes(bikesToSave);
-      await repo.saveActiveBikeId(activeIdToSave);
+      // Enqueue both writes together so LocalStore.flush() awaits both in order.
+      await Future.wait([
+        repo.saveBikes(bikesToSave),
+        repo.saveActiveBikeId(activeIdToSave),
+      ]);
     } catch (_) {
       // Ignore background write errors
     }

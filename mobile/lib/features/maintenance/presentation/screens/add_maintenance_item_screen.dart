@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/id_generator.dart';
 import '../../../../core/widgets/widgets.dart';
 import '../../../garage/controllers/active_bike_controller.dart';
 import '../../domain/maintenance_item_model.dart';
@@ -166,7 +167,7 @@ class _AddMaintenanceItemScreenState extends State<AddMaintenanceItemScreen> {
             updatedAt: DateTime.now().toUtc(),
           )
         : MaintenanceItem(
-            id: 'maint-${DateTime.now().millisecondsSinceEpoch}',
+            id: generateId('maint'),
             name: name,
             category: _selectedCategory,
             status: _selectedStatus,
@@ -186,6 +187,8 @@ class _AddMaintenanceItemScreenState extends State<AddMaintenanceItemScreen> {
                 : (mechanicName != null ? 'Serviced by $mechanicName' : null),
             conditionNote: conditionNote,
             icon: _getCategoryIcon(_selectedCategory),
+            createdAt: DateTime.now().toUtc(),
+            updatedAt: DateTime.now().toUtc(),
           );
 
     Navigator.of(context).pop(item);

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../utils/id_generator.dart';
 
 /// State model representing an in-progress tracked ride persisted to storage.
 ///
@@ -31,7 +32,7 @@ class InProgressRide {
     final rawId = json['id'] as String?;
     final effectiveId = (rawId != null && rawId.trim().isNotEmpty)
         ? rawId.trim()
-        : 'in-progress-${DateTime.now().millisecondsSinceEpoch}';
+        : generateId('in-progress');
 
     final started = parseUtc(json['startedAt']) ?? DateTime.now().toUtc();
     final createdUtc = parseUtc(json['createdAt']) ?? started;

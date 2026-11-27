@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/utils/id_generator.dart';
+
 /// Supported maintenance service item types.
 enum ServiceItemType {
   oilAndSmallService,
@@ -171,7 +173,7 @@ class ServiceScheduleItem {
     final rawId = json['id'] as String?;
     final effectiveId = (rawId != null && rawId.trim().isNotEmpty)
         ? rawId.trim()
-        : 'sched-${DateTime.now().millisecondsSinceEpoch}';
+        : generateId('sched');
 
     final bikeId = json['bikeId'] as String? ?? '';
     final customTitle = json['customTitle'] as String?;

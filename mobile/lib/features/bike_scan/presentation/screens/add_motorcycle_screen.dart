@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../../app/routes.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_theme.dart';
+import '../../../../core/utils/id_generator.dart';
 import '../../../../core/widgets/widgets.dart';
 import '../../../dashboard/presentation/widgets/app_drawer_widget.dart';
 import '../../../garage/controllers/active_bike_controller.dart';
@@ -98,8 +99,9 @@ class _AddMotorcycleScreenState extends State<AddMotorcycleScreen> {
     }
 
     HapticFeedback.mediumImpact();
+    final now = DateTime.now().toUtc();
     final newBike = Bike(
-      id: 'bike-${DateTime.now().millisecondsSinceEpoch}',
+      id: generateId('bike'),
       make: make,
       modelName: model,
       modelYear: DateTime.now().year,
@@ -110,6 +112,8 @@ class _AddMotorcycleScreenState extends State<AddMotorcycleScreen> {
       color: _colorController.text.trim().isNotEmpty
           ? _colorController.text.trim()
           : null,
+      createdAt: now,
+      updatedAt: now,
     );
 
     ActiveBikeController.instance.addBike(newBike, setActive: true);

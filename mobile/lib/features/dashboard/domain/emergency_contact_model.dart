@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../core/utils/id_generator.dart';
 import 'emergency_phone_helper.dart';
 
 /// Persisted domain model representing a single emergency contact.
@@ -15,7 +16,7 @@ class EmergencyContact {
     this.relation = '',
     DateTime? createdAt,
     DateTime? updatedAt,
-  })  : id = id ?? 'ec_${DateTime.now().millisecondsSinceEpoch}_${phone.hashCode.abs()}',
+  })  : id = id ?? generateId('ec'),
         createdAt = (createdAt ?? DateTime.now()).toUtc(),
         updatedAt = (updatedAt ?? DateTime.now()).toUtc();
 
@@ -34,7 +35,7 @@ class EmergencyContact {
     final migratedPhone = EmergencyPhoneHelper.migrateLegacyPhoneNumber(rawPhone);
 
     return EmergencyContact(
-      id: json['id']?.toString() ?? 'ec_${created.millisecondsSinceEpoch}',
+      id: json['id']?.toString() ?? generateId('ec'),
       name: json['name']?.toString() ?? '',
       relation: json['relation']?.toString() ?? '',
       phone: migratedPhone,

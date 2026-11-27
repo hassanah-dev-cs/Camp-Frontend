@@ -345,9 +345,14 @@ class TripBudgetController extends ChangeNotifier {
   /// Persist budget and expenses to repository.
   Future<void> save([dynamic source]) async {
     final repo = resolveFinanceRepository(source, _repository);
+    final budgetToSave = _budget;
+    final expensesToSave = List<Expense>.from(_expenses);
     try {
-      await repo.saveBudget(_budget);
-      await repo.saveExpenses(_expenses);
+      // Enqueue both writes together so LocalStore.flush() awaits both in order.
+      await Future.wait([
+        repo.saveBudget(budgetToSave),
+        repo.saveExpenses(expensesToSave),
+      ]);
     } catch (_) {
       // Ignore storage errors in quiet background saves
     }

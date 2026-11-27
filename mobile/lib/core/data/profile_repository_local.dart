@@ -1,6 +1,7 @@
 import '../../features/dashboard/domain/user_profile_model.dart';
 import '../storage/local_store.dart';
 import 'profile_repository.dart';
+import 'record_diff_helper.dart';
 
 class ProfileRepositoryLocal implements ProfileRepository {
   ProfileRepositoryLocal([LocalStore? store]) : _explicitStore = store;
@@ -79,33 +80,32 @@ class ProfileRepositoryLocal implements ProfileRepository {
 
   @override
   Future<void> saveProfile(UserProfile profile) async {
-    final updated = profile.copyWith(
-      id: profile.effectiveId,
-      updatedAt: DateTime.now().toUtc(),
-      createdAt: profile.effectiveCreatedAt,
-    );
-    await _store.writeJson(LocalStore.keyProfile, updated.toJson());
+    final now = DateTime.now().toUtc();
+    await _store.writeJsonWith(LocalStore.keyProfile, (rawPrev) {
+      final prevJson = rawPrev is Map
+          ? (rawPrev is Map<String, dynamic>
+              ? rawPrev
+              : rawPrev.cast<String, dynamic>())
+          : null;
+      final timestamps = resolveRecordTimestamps(
+        previousJson: prevJson,
+        nextJson: profile.toJson(),
+        modelCreatedAt: profile.effectiveCreatedAt,
+        modelUpdatedAt: profile.effectiveUpdatedAt,
+        nowUtc: now,
+      );
+      final updated = profile.copyWith(
+        id: profile.effectiveId,
+        createdAt: timestamps.createdAt,
+        updatedAt: timestamps.updatedAt,
+      );
+      return updated.toJson();
+    });
   }
 
   @override
   Future<void> deleteProfile() async {
     await _store.writeJson(LocalStore.keyProfile, null);
-    await _store.writeJson(LocalStore.keyProfilePhotoPath, null);
-  }
-
-  @override
-  Future<String?> loadProfilePhotoPath() async {
-    final data = await _store.readJson(LocalStore.keyProfilePhotoPath);
-    if (data is String) return data;
-    if (data is Map<String, dynamic> && data['path'] is String) {
-      return data['path'] as String;
-    }
-    return null;
-  }
-
-  @override
-  Future<void> saveProfilePhotoPath(String? path) async {
-    await _store.writeJson(LocalStore.keyProfilePhotoPath, path);
   }
 
   @override

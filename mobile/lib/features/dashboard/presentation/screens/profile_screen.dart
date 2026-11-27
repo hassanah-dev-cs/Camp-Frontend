@@ -2021,7 +2021,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
         ),
         content: Text(
-          'Are you sure you want to log out? Local ride history and bike data will be preserved.',
+          'Are you sure you want to log out? This account\'s data stays saved on this phone, and other accounts cannot see it.',
           style: GoogleFonts.manrope(
             fontSize: 13.5,
             color: AppColors.darkCharcoal,

@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_theme.dart';
+import '../../../../core/utils/id_generator.dart';
 import '../../../../core/widgets/camp_app_bar.dart';
 import '../../../../core/widgets/camp_bottom_nav.dart';
 import '../../../../core/widgets/labeled_text_field.dart';
@@ -352,7 +353,7 @@ class _AddMechanicScreenState extends State<AddMechanicScreen> {
     final notes = _notesController.text.trim();
 
     final existing = widget.mechanic;
-    final id = existing?.id ?? DateTime.now().millisecondsSinceEpoch.toString();
+    final id = existing?.id ?? generateId('mech');
 
     final List<String> tags1;
     if (speciality.isNotEmpty) {
@@ -400,6 +401,8 @@ class _AddMechanicScreenState extends State<AddMechanicScreen> {
       openMinutes: _open24Hours ? null : _openMinutes,
       closeMinutes: _open24Hours ? null : _closeMinutes,
       open24Hours: _open24Hours,
+      createdAt: existing?.createdAt ?? DateTime.now().toUtc(),
+      updatedAt: DateTime.now().toUtc(),
     );
 
     if (_isEditing) {

@@ -74,7 +74,7 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
           ),
         ),
         content: Text(
-          'Are you sure you want to delete this ride? This action will update your ride totals and profile stats.',
+          'Are you sure you want to delete this ride? Deleting this ride does not change your odometer. This action will update your ride totals and profile stats.',
           style: GoogleFonts.manrope(
             fontSize: 13,
             fontWeight: FontWeight.w500,

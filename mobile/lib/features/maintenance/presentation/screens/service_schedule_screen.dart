@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../app/theme/app_colors.dart';
+import '../../../../core/utils/id_generator.dart';
 import '../../../../core/widgets/camp_app_bar.dart';
 import '../../../../core/widgets/camp_card.dart';
 import '../../../garage/controllers/active_bike_controller.dart';
@@ -425,7 +426,7 @@ class _ServiceScheduleScreenState extends State<ServiceScheduleScreen> {
               if (name.isEmpty) return;
               Navigator.of(ctx).pop();
               final newItem = _ScheduleItemFormData(
-                id: 'sched_${_bike!.id}_custom_${DateTime.now().millisecondsSinceEpoch}',
+                id: generateId('sched_${_bike!.id}_custom'),
                 type: ServiceItemType.custom,
                 customTitle: name,
                 enabled: true,

@@ -1,10 +1,7 @@
-import 'package:camp/core/data/session_repository_local.dart';
-import 'package:camp/core/storage/local_store.dart';
 import 'package:camp/features/dashboard/domain/profile_stats.dart';
 import 'package:camp/features/garage/domain/bike_model.dart';
 import 'package:camp/features/maintenance/domain/post_ride_report.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('ProfileStats Unit Tests', () {
@@ -210,37 +207,6 @@ void main() {
         odometerKm: 500,
       );
       expect(bike2.formattedSubtitle, '');
-    });
-  });
-
-  group('SessionRepository Unit Tests', () {
-    test('Default session state, setting active, and clearing session preserves local data', () async {
-      SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
-      final store = LocalStore(prefs);
-      final sessionRepo = SessionRepositoryLocal(store);
-
-      // Initially logged in (default for dev unless cleared)
-      expect(await sessionRepo.isLoggedIn(), isTrue);
-
-      // Sign out
-      await sessionRepo.clearSession();
-      expect(await sessionRepo.isLoggedIn(), isFalse);
-
-      // Sign in again
-      await sessionRepo.setLoggedIn(true);
-      expect(await sessionRepo.isLoggedIn(), isTrue);
-
-      // Setting other data into store to verify clearSession doesn't touch local rides/bikes
-      await store.writeJson('bike_records', {'model': 'GS'});
-      await store.writeJson('ride_reports', [{'id': 'r1'}]);
-
-      await sessionRepo.clearSession();
-      expect(await sessionRepo.isLoggedIn(), isFalse);
-
-      // Rides and bikes are still intact!
-      expect(await store.readJson('bike_records'), {'model': 'GS'});
-      expect(await store.readJson('ride_reports'), [{'id': 'r1'}]);
     });
   });
 }

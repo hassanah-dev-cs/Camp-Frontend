@@ -1,6 +1,8 @@
 import '../../features/maintenance/controllers/post_ride_report_controller.dart';
 import '../../features/maintenance/domain/post_ride_report.dart';
 import '../storage/local_store.dart';
+import '../utils/id_generator.dart';
+import 'record_diff_helper.dart';
 import 'ride_report_repository.dart';
 
 class RideReportRepositoryLocal implements RideReportRepository {
@@ -25,7 +27,7 @@ class RideReportRepositoryLocal implements RideReportRepository {
       }
     }
 
-    final json = await _store.readJson(LocalStore.keyRideReports);
+    final json = await _store.readJson(LocalStore.keyPostRideReports);
     if (json == null || json is! List) {
       if (!isFirst) {
         throw const FormatException('Corrupted ride reports data');
@@ -47,7 +49,7 @@ class RideReportRepositoryLocal implements RideReportRepository {
         }
         if (report.id.isEmpty || map['id'] == null || (map['id'] as String).isEmpty) {
           needsMigration = true;
-          reports.add(report.copyWith(id: 'report_${DateTime.now().millisecondsSinceEpoch}_$i'));
+          reports.add(report.copyWith(id: generateId('rep')));
         } else {
           if (map['createdAt'] == null || map['updatedAt'] == null) {
             needsMigration = true;
@@ -67,18 +69,26 @@ class RideReportRepositoryLocal implements RideReportRepository {
   @override
   Future<void> saveReports(List<PostRideReport> reports) async {
     final now = DateTime.now().toUtc();
-    final updated = reports.map((r) {
-      return r.copyWith(
-        id: r.effectiveId,
-        createdAt: r.effectiveCreatedAt,
-        updatedAt: now,
-      );
-    }).toList();
-
-    await _store.writeJson(
-      LocalStore.keyRideReports,
-      updated.map((r) => r.toJson()).toList(),
-    );
+    // Atomically stamp updatedAt only on newly added or modified ride reports.
+    await _store.writeJsonWith(LocalStore.keyPostRideReports, (previous) {
+      final storedById = indexStoredJsonList(previous);
+      final updated = reports.map((r) {
+        final prevJson = storedById[r.effectiveId];
+        final timestamps = resolveRecordTimestamps(
+          previousJson: prevJson,
+          nextJson: r.toJson(),
+          modelCreatedAt: r.createdAt,
+          modelUpdatedAt: r.updatedAt,
+          nowUtc: now,
+        );
+        return r.copyWith(
+          id: r.effectiveId,
+          createdAt: timestamps.createdAt,
+          updatedAt: timestamps.updatedAt,
+        );
+      }).toList();
+      return updated.map((r) => r.toJson()).toList();
+    });
   }
 
   @override
@@ -90,7 +100,7 @@ class RideReportRepositoryLocal implements RideReportRepository {
 
   @override
   Future<void> clear() async {
-    await _store.writeJson(LocalStore.keyRideReports, null);
+    await _store.writeJson(LocalStore.keyPostRideReports, null);
   }
 
   @override

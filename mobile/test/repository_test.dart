@@ -109,21 +109,17 @@ void main() {
       );
 
       await repo.saveProfile(profile);
-      await repo.saveProfilePhotoPath('/path/profile_photo.jpg');
 
       final loaded = await repo.loadProfile();
       expect(loaded, isNotNull);
       expect(loaded!.id, 'prof-test-1');
       expect(loaded.fullName, 'Ahmad Khan');
       expect(loaded.email, 'ahmad@example.com');
+      expect(loaded.avatarPath, '/path/avatar.jpg');
       expect(loaded.updatedAt, isNotNull);
-
-      final photoPath = await repo.loadProfilePhotoPath();
-      expect(photoPath, '/path/profile_photo.jpg');
 
       await repo.deleteProfile();
       expect(await repo.loadProfile(), isNull);
-      expect(await repo.loadProfilePhotoPath(), isNull);
     });
 
     test('BikeRepositoryLocal round trip', () async {
@@ -352,7 +348,7 @@ void main() {
       ];
 
       await store.markFirstRunCompleted();
-      await store.writeJson(LocalStore.keyGarageBikes, legacyBikes);
+      await store.writeJson(LocalStore.keyBikes, legacyBikes);
 
       final repo = BikeRepositoryLocal(store);
       final bikes = await repo.loadBikes();
@@ -365,7 +361,7 @@ void main() {
       expect(bikes.first.updatedAt, isNotNull);
 
       // Verify that migration was persisted back to storage
-      final rawStored = await store.readJson(LocalStore.keyGarageBikes);
+      final rawStored = await store.readJson(LocalStore.keyBikes);
       expect(rawStored, isA<List<dynamic>>());
       final firstMap = (rawStored as List<dynamic>).first as Map;
       expect(firstMap['id'], isNotNull);
@@ -447,7 +443,7 @@ void main() {
       ];
 
       await store.markFirstRunCompleted();
-      await store.writeJson(LocalStore.keyRideReports, legacyReports);
+      await store.writeJson(LocalStore.keyPostRideReports, legacyReports);
 
       final repo = RideReportRepositoryLocal(store);
       final list = await repo.loadReports();
@@ -573,7 +569,7 @@ void main() {
       expect(await fakeRepo.loadActiveBikeId(), 'fake-bike-02');
 
       // Verify LocalStore has no knowledge of these fake writes
-      expect(await store.readJson(LocalStore.keyGarageBikes), isNull);
+      expect(await store.readJson(LocalStore.keyBikes), isNull);
     });
   });
 }

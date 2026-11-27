@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "623724718089",
+    "project_id": "fyp-camp",
+    "storage_bucket": "fyp-camp.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:623724718089:android:dd991d051c0d5735c6b0d8",
+        "android_client_info": {
+          "package_name": "com.camp.fyp"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBw7BVaYCfY2wXrYnh5mvT1eF91ZW0UVmI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

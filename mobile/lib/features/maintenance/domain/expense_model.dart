@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/id_generator.dart';
 
 /// Categories for expedition expenses
 enum ExpenseCategory {
@@ -123,7 +124,7 @@ class Expense {
     final rawId = json['id'] as String?;
     final effectiveId = (rawId != null && rawId.trim().isNotEmpty)
         ? rawId.trim()
-        : 'exp-${DateTime.now().millisecondsSinceEpoch}';
+        : generateId('exp');
 
     final dateRec = json['dateRecorded'] != null
         ? DateTime.tryParse(json['dateRecorded'] as String)

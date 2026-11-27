@@ -1,9 +1,5 @@
-import 'package:camp/core/data/account_model.dart';
-import 'package:camp/core/data/account_repository_local.dart';
 import 'package:camp/core/data/app_repositories.dart';
-import 'package:camp/core/data/password_hasher.dart';
 import 'package:camp/core/data/profile_repository_local.dart';
-import 'package:camp/core/data/session_repository_local.dart';
 import 'package:camp/core/storage/local_store.dart';
 import 'package:camp/features/auth/controllers/auth_controller.dart';
 import 'package:camp/features/auth/presentation/widgets/password_strength_indicator.dart';
@@ -18,11 +14,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'helpers/fake_auth_service.dart';
 import 'helpers/fake_ride_report_repository.dart';
 
 void main() {
-  late AccountRepositoryLocal accountRepo;
-  late SessionRepositoryLocal sessionRepo;
+  late FakeAuthService fakeAuth;
   late ProfileRepositoryLocal profileRepo;
 
   setUp(() async {
@@ -30,15 +26,11 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     LocalStore.instance.resetForTesting(prefs);
 
-    accountRepo = AccountRepositoryLocal(LocalStore.instance);
-    sessionRepo = SessionRepositoryLocal(LocalStore.instance);
+    fakeAuth = FakeAuthService();
     profileRepo = ProfileRepositoryLocal(LocalStore.instance);
 
-    AppRepositories.resetWith(
-      accountRepository: accountRepo,
-      sessionRepository: sessionRepo,
-      profileRepository: profileRepo,
-    );
+    AppRepositories.resetWith(profileRepository: profileRepo);
+    AuthController.instance = AuthController(authService: fakeAuth);
 
     SettingsController.instance.reset();
     ActiveBikeController.instance.reset();
@@ -57,30 +49,21 @@ void main() {
   });
 
   group('Batch H-2: Change Password Controller & Security Validation', () {
-    test('Wrong current password is rejected and stored account hash/salt remain unchanged', () async {
-      // 1. Seed initial rider account
-      final salt = PasswordHasher.generateSalt();
-      final hash = PasswordHasher.hashPassword('CurrentPass123!', salt);
-      final initialAccount = AccountModel(
-        id: 'acc-test-1',
-        name: 'Alex Rider',
+    test('Wrong current password is rejected and stored password remains unchanged', () async {
+      fakeAuth.seedAccount(
+        uid: 'uid-test-1',
         email: 'alex.rider@example.com',
-        phone: '+1 555-0100',
-        passwordHash: hash,
-        salt: salt,
-        createdAt: DateTime.now().toUtc(),
-        updatedAt: DateTime.now().toUtc(),
+        password: 'CurrentPass123!',
+        displayName: 'Alex Rider',
+        phoneNumber: '+1 555-0100',
       );
-      await accountRepo.saveAccount(initialAccount);
 
-      // Sign in
       final signedIn = await AuthController.instance.signIn(
         riderIdOrEmail: 'alex.rider@example.com',
         password: 'CurrentPass123!',
       );
       expect(signedIn, isTrue);
 
-      // 2. Attempt change password with wrong current password
       final result = await AuthController.instance.changePassword(
         currentPassword: 'WrongPassword999!',
         newPassword: 'BrandNewPassword123!',
@@ -90,27 +73,20 @@ void main() {
       expect(result.success, isFalse);
       expect(result.errorMessage, equals('Current password is incorrect.'));
       expect(result.errorField, equals(ChangePasswordField.current));
-
-      // 3. Stored account hash and salt must be strictly unchanged
-      final stored = await accountRepo.findById('acc-test-1');
-      expect(stored?.passwordHash, equals(hash));
-      expect(stored?.salt, equals(salt));
+      expect(
+        fakeAuth.verifyPasswordForTest('alex.rider@example.com', 'CurrentPass123!'),
+        isTrue,
+      );
     });
 
     test('Short password, same-as-current and mismatched confirm each show their error', () async {
-      final salt = PasswordHasher.generateSalt();
-      final hash = PasswordHasher.hashPassword('CurrentPass123!', salt);
-      final account = AccountModel(
-        id: 'acc-test-2',
-        name: 'Jordan Trail',
+      fakeAuth.seedAccount(
+        uid: 'uid-test-2',
         email: 'jordan@trail.org',
-        phone: '+1 555-0200',
-        passwordHash: hash,
-        salt: salt,
-        createdAt: DateTime.now().toUtc(),
-        updatedAt: DateTime.now().toUtc(),
+        password: 'CurrentPass123!',
+        displayName: 'Jordan Trail',
+        phoneNumber: '+1 555-0200',
       );
-      await accountRepo.saveAccount(account);
 
       await AuthController.instance.signIn(
         riderIdOrEmail: 'jordan@trail.org',
@@ -147,27 +123,20 @@ void main() {
       expect(mismatchRes.errorMessage, equals('Passwords do not match.'));
       expect(mismatchRes.errorField, equals(ChangePasswordField.confirm));
 
-      // Stored credentials remain untouched
-      final stored = await accountRepo.findById('acc-test-2');
-      expect(stored?.passwordHash, equals(hash));
-      expect(stored?.salt, equals(salt));
+      expect(
+        fakeAuth.verifyPasswordForTest('jordan@trail.org', 'CurrentPass123!'),
+        isTrue,
+      );
     });
 
-    test('Success: stored hash and salt change, old password no longer signs in, new password does, session stays signed in', () async {
-      final oldSalt = PasswordHasher.generateSalt();
-      final oldHash = PasswordHasher.hashPassword('OldPassWord123!', oldSalt);
-      final createdTime = DateTime.utc(2026, 1, 1);
-      final account = AccountModel(
-        id: 'acc-test-3',
-        name: 'Casey Explorer',
+    test('Success: old password no longer signs in, new password does, session stays signed in', () async {
+      fakeAuth.seedAccount(
+        uid: 'uid-test-3',
         email: 'casey@camp.cc',
-        phone: '+1 555-0300',
-        passwordHash: oldHash,
-        salt: oldSalt,
-        createdAt: createdTime,
-        updatedAt: createdTime,
+        password: 'OldPassWord123!',
+        displayName: 'Casey Explorer',
+        phoneNumber: '+1 555-0300',
       );
-      await accountRepo.saveAccount(account);
 
       await AuthController.instance.signIn(
         riderIdOrEmail: 'casey@camp.cc',
@@ -175,7 +144,6 @@ void main() {
       );
       expect(AuthController.instance.isAuthenticated, isTrue);
 
-      // Execute successful password change
       final successResult = await AuthController.instance.changePassword(
         currentPassword: 'OldPassWord123!',
         newPassword: 'BrandNewSecurePass2026!',
@@ -183,17 +151,7 @@ void main() {
       );
       expect(successResult.success, isTrue);
       expect(successResult.errorMessage, isNull);
-
-      // Verify stored account changes
-      final updated = await accountRepo.findById('acc-test-3');
-      expect(updated, isNotNull);
-      expect(updated!.salt, isNot(equals(oldSalt)));
-      expect(updated.passwordHash, isNot(equals(oldHash)));
-      expect(updated.updatedAt.isAfter(createdTime), isTrue);
-
-      // Verify rider remains signed in
       expect(AuthController.instance.isAuthenticated, isTrue);
-      expect(await accountRepo.getCurrentAccountId(), equals('acc-test-3'));
 
       // Verify old password fails to sign in
       await AuthController.instance.signOut();
@@ -202,7 +160,7 @@ void main() {
         password: 'OldPassWord123!',
       );
       expect(oldSignIn, isFalse);
-      expect(AuthController.instance.state.errorMessage, equals('Incorrect password.'));
+      expect(AuthController.instance.state.errorMessage, equals('Invalid email or password.'));
 
       // Verify new password successfully signs in
       final newSignIn = await AuthController.instance.signIn(
@@ -231,19 +189,13 @@ void main() {
 
     testWidgets('EditProfileScreen renders Change password and Linked account with signed-in email', (tester) async {
       await tester.runAsync(() async {
-        final salt = PasswordHasher.generateSalt();
-        final hash = PasswordHasher.hashPassword('Pass12345!', salt);
-        final account = AccountModel(
-          id: 'acc-ui-1',
-          name: 'Taylor Ride',
+        fakeAuth.seedAccount(
+          uid: 'uid-ui-1',
           email: 'taylor@campmotorider.com',
-          phone: '+1 555-0400',
-          passwordHash: hash,
-          salt: salt,
-          createdAt: DateTime.now().toUtc(),
-          updatedAt: DateTime.now().toUtc(),
+          password: 'Pass12345!',
+          displayName: 'Taylor Ride',
+          phoneNumber: '+1 555-0400',
         );
-        await accountRepo.saveAccount(account);
         await AuthController.instance.signIn(
           riderIdOrEmail: 'taylor@campmotorider.com',
           password: 'Pass12345!',
@@ -289,19 +241,13 @@ void main() {
 
     testWidgets('ChangePasswordSheet renders three fields, visibility toggles, strength indicator, and validates errors', (tester) async {
       await tester.runAsync(() async {
-        final salt = PasswordHasher.generateSalt();
-        final hash = PasswordHasher.hashPassword('CurrentSecret#1', salt);
-        final account = AccountModel(
-          id: 'acc-sheet-1',
-          name: 'Morgan Pilot',
+        fakeAuth.seedAccount(
+          uid: 'uid-sheet-1',
           email: 'morgan@camp.cc',
-          phone: '+1 555-0500',
-          passwordHash: hash,
-          salt: salt,
-          createdAt: DateTime.now().toUtc(),
-          updatedAt: DateTime.now().toUtc(),
+          password: 'CurrentSecret#1',
+          displayName: 'Morgan Pilot',
+          phoneNumber: '+1 555-0500',
         );
-        await accountRepo.saveAccount(account);
         await AuthController.instance.signIn(
           riderIdOrEmail: 'morgan@camp.cc',
           password: 'CurrentSecret#1',
@@ -319,7 +265,6 @@ void main() {
       );
       await tester.pump();
 
-      // Check fields and strength meter are present
       expect(find.text('CURRENT PASSWORD'), findsOneWidget);
       expect(find.text('NEW PASSWORD'), findsOneWidget);
       expect(find.text('CONFIRM NEW PASSWORD'), findsOneWidget);
@@ -328,7 +273,6 @@ void main() {
       final submitBtn = find.byKey(const Key('change_password_submit_button'));
       expect(submitBtn, findsOneWidget);
 
-      // Find TextFields (3 in sheet)
       final textFields = find.byType(TextField);
       expect(textFields, findsNWidgets(3));
 
@@ -341,7 +285,6 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
       await tester.pump();
-
       expect(find.text('Current password is incorrect.'), findsOneWidget);
 
       // B. Submit with short new password (< 8 chars)
@@ -353,7 +296,6 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
       await tester.pump();
-
       expect(find.text('Use at least 8 characters.'), findsOneWidget);
 
       // C. Submit with new password same as current
@@ -365,7 +307,6 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
       await tester.pump();
-
       expect(find.text('New password must be different.'), findsOneWidget);
 
       // D. Submit with confirm mismatch
@@ -377,7 +318,6 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
       await tester.pump();
-
       expect(find.text('Passwords do not match.'), findsOneWidget);
 
       // E. Submit valid password change
@@ -390,19 +330,10 @@ void main() {
       });
       await tester.pump();
 
-      // Verify stored account updated
-      await tester.runAsync(() async {
-        final updated = await accountRepo.findById('acc-sheet-1');
-        expect(updated?.passwordHash, isNotNull);
-        expect(
-          PasswordHasher.verify(
-            candidatePassword: 'BrandNewPass2026!',
-            salt: updated!.salt,
-            expectedHash: updated.passwordHash,
-          ),
-          isTrue,
-        );
-      });
+      expect(
+        fakeAuth.verifyPasswordForTest('morgan@camp.cc', 'BrandNewPass2026!'),
+        isTrue,
+      );
     });
   });
 }

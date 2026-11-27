@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../core/utils/id_generator.dart';
+
 /// Domain model representing a user-logged post-ride debrief.
 /// Used to compute real-world wear multipliers and ride pattern insights.
 @immutable
@@ -35,7 +37,7 @@ class PostRideReport {
     final rawId = json['id'] as String?;
     final effectiveId = (rawId != null && rawId.trim().isNotEmpty)
         ? rawId.trim()
-        : 'report-${DateTime.now().millisecondsSinceEpoch}';
+        : generateId('rep');
 
     final reportDate =
         DateTime.tryParse(json['date'] as String? ?? '') ?? DateTime.now();

@@ -38,6 +38,10 @@ class SettingsController extends ChangeNotifier {
   @visibleForTesting
   set cacheService(CacheService service) => _cacheService = service;
 
+  String _id = 'settings-default';
+  DateTime? _createdAt;
+  DateTime? _updatedAt;
+
   final UnitsSystem _units = UnitsSystem.metric;
   bool _notificationsEnabled = true;
   bool _privacySharingEnabled = true;
@@ -242,6 +246,9 @@ class SettingsController extends ChangeNotifier {
 
   /// Reset all preferences to factory defaults (useful for tests).
   void reset() {
+    _id = 'settings-default';
+    _createdAt = null;
+    _updatedAt = null;
     _notificationsEnabled = true;
     _privacySharingEnabled = true;
     _cacheSizeBytes = 0;
@@ -273,6 +280,9 @@ class SettingsController extends ChangeNotifier {
     }
     try {
       final settings = await repo.loadSettings();
+      _id = settings.id;
+      _createdAt = settings.createdAt;
+      _updatedAt = settings.updatedAt;
       _notificationsEnabled = settings.notificationsEnabled;
       _privacySharingEnabled = settings.privacySharingEnabled;
       _language = settings.language;
@@ -303,7 +313,13 @@ class SettingsController extends ChangeNotifier {
   Future<void> save([dynamic source]) async {
     final repo = resolveSettingsRepository(source, _repository);
     try {
+      // Preserve the loaded id and createdAt so routine preference updates
+      // never reset the record's creation timestamp.
+      _createdAt ??= DateTime.now().toUtc();
       final settings = AppSettings(
+        id: _id,
+        createdAt: _createdAt,
+        updatedAt: _updatedAt,
         units: _units,
         notificationsEnabled: _notificationsEnabled,
         privacySharingEnabled: _privacySharingEnabled,

@@ -1,5 +1,6 @@
 import '../../features/settings/domain/app_settings.dart';
 import '../storage/local_store.dart';
+import 'record_diff_helper.dart';
 import 'settings_repository.dart';
 
 class SettingsRepositoryLocal implements SettingsRepository {
@@ -35,12 +36,27 @@ class SettingsRepositoryLocal implements SettingsRepository {
 
   @override
   Future<void> saveSettings(AppSettings settings) async {
-    final updated = settings.copyWith(
-      id: settings.effectiveId,
-      createdAt: settings.effectiveCreatedAt,
-      updatedAt: DateTime.now().toUtc(),
-    );
-    await _store.writeJson(LocalStore.keySettings, updated.toJson());
+    final now = DateTime.now().toUtc();
+    await _store.writeJsonWith(LocalStore.keySettings, (rawPrev) {
+      final prevJson = rawPrev is Map
+          ? (rawPrev is Map<String, dynamic>
+              ? rawPrev
+              : rawPrev.cast<String, dynamic>())
+          : null;
+      final timestamps = resolveRecordTimestamps(
+        previousJson: prevJson,
+        nextJson: settings.toJson(),
+        modelCreatedAt: settings.effectiveCreatedAt,
+        modelUpdatedAt: settings.effectiveUpdatedAt,
+        nowUtc: now,
+      );
+      final updated = settings.copyWith(
+        id: settings.effectiveId,
+        createdAt: timestamps.createdAt,
+        updatedAt: timestamps.updatedAt,
+      );
+      return updated.toJson();
+    });
   }
 
   @override

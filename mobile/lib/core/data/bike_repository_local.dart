@@ -2,7 +2,9 @@ import 'dart:convert';
 
 import '../../features/garage/domain/bike_model.dart';
 import '../storage/local_store.dart';
+import '../utils/id_generator.dart';
 import 'bike_repository.dart';
+import 'record_diff_helper.dart';
 
 class BikeRepositoryLocal implements BikeRepository {
   BikeRepositoryLocal([LocalStore? store]) : _explicitStore = store;
@@ -38,7 +40,7 @@ class BikeRepositoryLocal implements BikeRepository {
       }
     }
 
-    final json = await _store.readJson(LocalStore.keyGarageBikes);
+    final json = await _store.readJson(LocalStore.keyBikes);
     if (json == null || json is! List) {
       if (!isFirst) {
         throw const FormatException('Corrupted garage data');
@@ -64,7 +66,7 @@ class BikeRepositoryLocal implements BikeRepository {
 
         if (bike.id.isEmpty || map['id'] == null || (map['id'] as String).isEmpty) {
           needsMigration = true;
-          bikes.add(bike.copyWith(id: 'bike_${DateTime.now().millisecondsSinceEpoch}_$i'));
+          bikes.add(bike.copyWith(id: generateId('bike')));
         } else {
           if (map['createdAt'] == null || map['updatedAt'] == null) {
             needsMigration = true;
@@ -88,18 +90,27 @@ class BikeRepositoryLocal implements BikeRepository {
   @override
   Future<void> saveBikes(List<Bike> bikes) async {
     final now = DateTime.now().toUtc();
-    final updated = bikes.map((b) {
-      return b.copyWith(
-        id: b.effectiveId,
-        createdAt: b.effectiveCreatedAt,
-        updatedAt: now,
-      );
-    }).toList();
-
-    await _store.writeJson(
-      LocalStore.keyGarageBikes,
-      updated.map((b) => b.toJson()).toList(),
-    );
+    // Atomically compare each bike against what is currently persisted inside
+    // the ordered write queue so unchanged bikes keep their updatedAt/createdAt.
+    await _store.writeJsonWith(LocalStore.keyBikes, (previous) {
+      final storedById = indexStoredJsonList(previous);
+      final updated = bikes.map((b) {
+        final prevJson = storedById[b.effectiveId];
+        final timestamps = resolveRecordTimestamps(
+          previousJson: prevJson,
+          nextJson: b.toJson(),
+          modelCreatedAt: b.createdAt,
+          modelUpdatedAt: b.updatedAt,
+          nowUtc: now,
+        );
+        return b.copyWith(
+          id: b.effectiveId,
+          createdAt: timestamps.createdAt,
+          updatedAt: timestamps.updatedAt,
+        );
+      }).toList();
+      return updated.map((b) => b.toJson()).toList();
+    });
   }
 
   @override
@@ -142,7 +153,7 @@ class BikeRepositoryLocal implements BikeRepository {
 
   @override
   Future<void> clear() async {
-    await _store.writeJson(LocalStore.keyGarageBikes, null);
+    await _store.writeJson(LocalStore.keyBikes, null);
     await _store.writeJson(LocalStore.keyActiveBikeId, null);
   }
 

@@ -1,7 +1,9 @@
 import '../../features/maintenance/domain/maintenance_item_model.dart';
 import '../../features/maintenance/domain/service_schedule_item.dart';
 import '../storage/local_store.dart';
+import '../utils/id_generator.dart';
 import 'maintenance_repository.dart';
+import 'record_diff_helper.dart';
 
 class MaintenanceRepositoryLocal implements MaintenanceRepository {
   MaintenanceRepositoryLocal([LocalStore? store]) : _explicitStore = store;
@@ -51,7 +53,7 @@ class MaintenanceRepositoryLocal implements MaintenanceRepository {
 
         if (item.id.isEmpty || map['id'] == null || (map['id'] as String).isEmpty) {
           needsMigration = true;
-          items.add(item.copyWith(id: 'maint_${DateTime.now().millisecondsSinceEpoch}_$i'));
+          items.add(item.copyWith(id: generateId('maint')));
         } else {
           if (map['createdAt'] == null || map['updatedAt'] == null) {
             needsMigration = true;
@@ -71,18 +73,26 @@ class MaintenanceRepositoryLocal implements MaintenanceRepository {
   @override
   Future<void> saveMaintenanceItems(List<MaintenanceItem> items) async {
     final now = DateTime.now().toUtc();
-    final updated = items.map((item) {
-      return item.copyWith(
-        id: item.effectiveId,
-        createdAt: item.effectiveCreatedAt,
-        updatedAt: now,
-      );
-    }).toList();
-
-    await _store.writeJson(
-      LocalStore.keyMaintenanceItems,
-      updated.map((i) => i.toJson()).toList(),
-    );
+    // Atomically stamp updatedAt only on newly added or modified maintenance items.
+    await _store.writeJsonWith(LocalStore.keyMaintenanceItems, (previous) {
+      final storedById = indexStoredJsonList(previous);
+      final updated = items.map((item) {
+        final prevJson = storedById[item.effectiveId];
+        final timestamps = resolveRecordTimestamps(
+          previousJson: prevJson,
+          nextJson: item.toJson(),
+          modelCreatedAt: item.createdAt,
+          modelUpdatedAt: item.updatedAt,
+          nowUtc: now,
+        );
+        return item.copyWith(
+          id: item.effectiveId,
+          createdAt: timestamps.createdAt,
+          updatedAt: timestamps.updatedAt,
+        );
+      }).toList();
+      return updated.map((i) => i.toJson()).toList();
+    });
   }
 
   @override
@@ -108,20 +118,31 @@ class MaintenanceRepositoryLocal implements MaintenanceRepository {
   @override
   Future<void> saveServiceSchedule(
       String bikeId, List<ServiceScheduleItem> items) async {
-    final raw = await _store.readJson(LocalStore.keyServiceSchedule);
-    final map = raw is Map
-        ? Map<String, dynamic>.from(raw)
-        : <String, dynamic>{};
     final now = DateTime.now().toUtc();
-    final updated = items.map((ServiceScheduleItem item) {
-      return item.copyWith(
-        id: item.effectiveId,
-        createdAt: item.effectiveCreatedAt,
-        updatedAt: now,
-      );
-    }).toList();
-    map[bikeId] = updated.map((ServiceScheduleItem i) => i.toJson()).toList();
-    await _store.writeJson(LocalStore.keyServiceSchedule, map);
+    await _store.writeJsonWith(LocalStore.keyServiceSchedule, (raw) {
+      final map = raw is Map
+          ? Map<String, dynamic>.from(raw)
+          : <String, dynamic>{};
+      // Only stamp updatedAt on newly added or modified schedule items for this bike.
+      final storedById = indexStoredJsonList(map[bikeId]);
+      final updated = items.map((ServiceScheduleItem item) {
+        final prevJson = storedById[item.effectiveId];
+        final timestamps = resolveRecordTimestamps(
+          previousJson: prevJson,
+          nextJson: item.toJson(),
+          modelCreatedAt: item.createdAt,
+          modelUpdatedAt: item.updatedAt,
+          nowUtc: now,
+        );
+        return item.copyWith(
+          id: item.effectiveId,
+          createdAt: timestamps.createdAt,
+          updatedAt: timestamps.updatedAt,
+        );
+      }).toList();
+      map[bikeId] = updated.map((ServiceScheduleItem i) => i.toJson()).toList();
+      return map;
+    });
   }
 
   @override

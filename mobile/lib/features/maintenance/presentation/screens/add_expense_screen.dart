@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/id_generator.dart';
 import '../../../../core/widgets/widgets.dart';
 import '../../../garage/controllers/active_bike_controller.dart';
 import '../../../garage/services/fuel_refill_service.dart';
@@ -278,7 +279,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                 updatedAt: DateTime.now().toUtc(),
               )
             : Expense(
-                id: 'exp-${DateTime.now().millisecondsSinceEpoch}',
+                id: generateId('exp'),
                 category: ExpenseCategory.fuel,
                 title: 'Fuel Expense',
                 subtitle: _noteLocationCtrl.text.trim().isNotEmpty
@@ -294,6 +295,8 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                     : ExpenseTrackingMode.manualEntry,
                 formattedDate: _dateRecorded,
                 dateRecorded: _expenseDate,
+                createdAt: DateTime.now().toUtc(),
+                updatedAt: DateTime.now().toUtc(),
               );
 
         if (widget.initialExpense != null) {
@@ -336,7 +339,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
             updatedAt: DateTime.now().toUtc(),
           )
         : Expense(
-            id: 'exp-${DateTime.now().millisecondsSinceEpoch}',
+            id: generateId('exp'),
             category: category,
             title: '${category.displayName} Expense',
             subtitle: _noteLocationCtrl.text.trim().isNotEmpty
@@ -352,6 +355,8 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                 : ExpenseTrackingMode.manualEntry,
             formattedDate: _dateRecorded,
             dateRecorded: _expenseDate,
+            createdAt: DateTime.now().toUtc(),
+            updatedAt: DateTime.now().toUtc(),
           );
 
     Navigator.of(context).pop(expense);

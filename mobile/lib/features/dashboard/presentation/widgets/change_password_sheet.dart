@@ -19,8 +19,8 @@ import '../../../auth/presentation/widgets/password_strength_indicator.dart';
 /// 4. Confirm matches new password ("Passwords do not match.")
 ///
 /// On success:
-/// Persists newly salted hash to [AccountRepository], keeps rider authenticated,
-/// closes the modal sheet, and notifies with "Password changed."
+/// Updates the rider's password via Firebase Auth ([AuthController.changePassword]),
+/// keeps the rider authenticated, closes the modal sheet, and notifies with "Password changed."
 class ChangePasswordSheet extends StatefulWidget {
   const ChangePasswordSheet({
     super.key,

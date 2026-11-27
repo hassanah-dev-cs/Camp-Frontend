@@ -1,6 +1,6 @@
 import 'package:camp/core/data/app_repositories.dart';
-import 'package:camp/core/data/session_repository.dart';
 import 'package:camp/core/storage/local_store.dart';
+import 'package:camp/features/auth/controllers/auth_controller.dart';
 import 'package:camp/features/dashboard/presentation/screens/profile_screen.dart';
 import 'package:camp/features/garage/controllers/active_bike_controller.dart';
 import 'package:camp/features/maintenance/controllers/post_ride_report_controller.dart';
@@ -10,42 +10,31 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'helpers/fake_auth_service.dart';
 import 'helpers/fake_ride_report_repository.dart';
 
-class FakeSessionRepository implements SessionRepository {
-  bool _loggedIn = true;
-
-  @override
-  Future<bool> isLoggedIn() async => _loggedIn;
-
-  @override
-  Future<void> setLoggedIn(bool value) async => _loggedIn = value;
-
-  @override
-  Future<void> clearSession() async => _loggedIn = false;
-
-  @override
-  Future<void> flush() async {}
-}
-
 void main() {
-  late FakeSessionRepository fakeSession;
+  late FakeAuthService fakeAuth;
 
-  setUp(() {
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    LocalStore.instance.resetForTesting();
-    fakeSession = FakeSessionRepository();
-    AppRepositories.resetWith(sessionRepository: fakeSession);
+    final prefs = await SharedPreferences.getInstance();
+    LocalStore.instance.resetForTesting(prefs);
+    fakeAuth = FakeAuthService();
+    AppRepositories.resetToDefault();
+    AuthController.instance = AuthController(authService: fakeAuth);
     SettingsController.instance.reset();
     ActiveBikeController.instance.reset();
     PostRideReportController.instance =
         PostRideReportController(repository: FakeRideReportRepository());
+    await AuthController.instance.signOut();
   });
 
-  tearDown(() {
+  tearDown(() async {
     ActiveBikeController.instance.reset();
     PostRideReportController.instance =
         PostRideReportController(repository: FakeRideReportRepository());
+    await AuthController.instance.signOut();
     AppRepositories.resetToDefault();
   });
 
@@ -161,7 +150,15 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
 
-    expect(await fakeSession.isLoggedIn(), isTrue);
+    await tester.runAsync(() async {
+      await AuthController.instance.signUp(
+        fullName: 'Test Rider',
+        email: 'rider@camp.test',
+        phone: '+923001234567',
+        password: 'Password123!',
+      );
+    });
+    expect(AuthController.instance.isAuthenticated, isTrue);
 
     String navigatedRoute = '';
 
@@ -187,14 +184,16 @@ void main() {
     // Verify confirmation dialog title and copy
     expect(find.text('Log Out'), findsWidgets);
     expect(
-      find.text('Are you sure you want to log out? Local ride history and bike data will be preserved.'),
+      find.text(
+        'Are you sure you want to log out? This account\'s data stays saved on this phone, and other accounts cannot see it.',
+      ),
       findsOneWidget,
     );
 
     // Tap Cancel first -> dialog dismissed, still logged in
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect(await fakeSession.isLoggedIn(), isTrue);
+    expect(AuthController.instance.isAuthenticated, isTrue);
 
     // Tap Log Out again and confirm
     await tester.tap(find.text('Log Out'));
@@ -204,10 +203,13 @@ void main() {
     final dialogLogOut = find.widgetWithText(TextButton, 'Log Out');
     expect(dialogLogOut, findsOneWidget);
     await tester.tap(dialogLogOut);
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pumpAndSettle();
 
     // Session is terminated and user is navigated to sign-in screen
-    expect(await fakeSession.isLoggedIn(), isFalse);
+    expect(AuthController.instance.isAuthenticated, isFalse);
+    expect(fakeAuth.currentUser, isNull);
     expect(navigatedRoute, '/sign-in');
   });
 }

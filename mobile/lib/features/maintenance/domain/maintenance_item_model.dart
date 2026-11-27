@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/utils/id_generator.dart';
+
 /// Status condition for maintenance items
 enum MaintenanceStatus {
   ok,
@@ -49,7 +51,7 @@ class MaintenanceItem {
     final rawId = json['id'] as String?;
     final effectiveId = (rawId != null && rawId.trim().isNotEmpty)
         ? rawId.trim()
-        : 'maint-${DateTime.now().millisecondsSinceEpoch}';
+        : generateId('maint');
 
     final createdUtc = parseUtc(json['createdAt']) ?? DateTime.now().toUtc();
     final updatedUtc = parseUtc(json['updatedAt']) ?? createdUtc;

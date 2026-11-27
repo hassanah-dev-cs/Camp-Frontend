@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_theme.dart';
+import '../../../../core/utils/id_generator.dart';
 import '../../../../core/widgets/widgets.dart';
 import '../../../garage/controllers/active_bike_controller.dart';
 import '../../../mechanics/controllers/mechanic_controller.dart';
@@ -164,8 +165,7 @@ class _PlanServiceVisitSheetState extends State<PlanServiceVisitSheet> {
     final phone = _phoneCtrl.text.trim().isNotEmpty ? _phoneCtrl.text.trim() : null;
     final note = _noteCtrl.text.trim().isNotEmpty ? _noteCtrl.text.trim() : null;
     final cost = double.tryParse(_costCtrl.text.trim());
-    final visitId = widget.initialVisit?.id ??
-        'visit-${DateTime.now().millisecondsSinceEpoch}';
+    final visitId = widget.initialVisit?.id ?? generateId('visit');
     String? expenseId = widget.initialVisit?.expenseId;
     final isDone = widget.initialVisit?.isDone ?? false;
 
@@ -193,7 +193,7 @@ class _PlanServiceVisitSheetState extends State<PlanServiceVisitSheet> {
           }
         }
       } else if (isDone && cost != null && cost > 0) {
-        final newExpId = 'exp-visit-${DateTime.now().millisecondsSinceEpoch}';
+        final newExpId = generateId('exp-visit');
         final newExp = Expense(
           id: newExpId,
           title: '$shop Service',

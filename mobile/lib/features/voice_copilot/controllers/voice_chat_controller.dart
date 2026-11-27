@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../../core/data/app_repositories.dart';
 import '../../../core/data/voice_chat_repository.dart';
+import '../../../core/utils/id_generator.dart';
 import '../domain/voice_conversation_model.dart';
 
 /// Central state controller managing Voice Copilot conversation history.
@@ -28,6 +29,13 @@ class VoiceChatController extends ChangeNotifier {
 
   /// Currently active conversation thread in the conversation view.
   VoiceConversation? get currentConversation => _currentConversation;
+
+  /// Clears in-memory conversations (e.g. on sign-out) without touching disk.
+  void reset() {
+    _conversations.clear();
+    _currentConversation = null;
+    notifyListeners();
+  }
 
   /// Loads all conversation threads from the persistent repository.
   ///
@@ -66,13 +74,13 @@ class VoiceChatController extends ChangeNotifier {
   }) async {
     final now = DateTime.now().toUtc();
     final userMsg = VoiceChatMessage(
-      id: 'msg_${now.millisecondsSinceEpoch}_u',
+      id: generateId('msg'),
       text: userText.trim(),
       isUser: true,
       timestamp: now,
     );
     final assistantMsg = VoiceChatMessage(
-      id: 'msg_${now.millisecondsSinceEpoch}_a',
+      id: generateId('msg'),
       text: assistantText,
       isUser: false,
       timestamp: now,
@@ -82,7 +90,7 @@ class VoiceChatController extends ChangeNotifier {
 
     if (_currentConversation == null) {
       // Create new conversation with title set to the first trimmed user query
-      final newId = 'conv_${now.millisecondsSinceEpoch}';
+      final newId = generateId('conv');
       updated = VoiceConversation(
         id: newId,
         title: userText.trim(),

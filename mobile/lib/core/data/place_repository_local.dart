@@ -1,6 +1,8 @@
 import '../../features/navigation/domain/geocoding_service.dart';
 import '../storage/local_store.dart';
+import '../utils/id_generator.dart';
 import 'place_repository.dart';
+import 'record_diff_helper.dart';
 
 class PlaceRepositoryLocal implements PlaceRepository {
   PlaceRepositoryLocal([LocalStore? store]) : _explicitStore = store;
@@ -99,9 +101,16 @@ class PlaceRepositoryLocal implements PlaceRepository {
           continue;
         }
 
-        if (place.id.isEmpty || map['id'] == null || (map['id'] as String).isEmpty) {
+        final rawId = map['id']?.toString().trim() ?? '';
+        if (rawId.isEmpty) {
           needsMigration = true;
-          places.add(place.copyWith(id: 'place_${DateTime.now().millisecondsSinceEpoch}_$i'));
+          places.add(place.copyWith(id: generateId('place')));
+        } else if (!isFirestoreSafeId(rawId)) {
+          // Convert legacy place IDs containing '/' or other Firestore-rejected chars.
+          needsMigration = true;
+          places.add(
+            place.copyWith(id: sanitizeFirestoreId(rawId, prefix: 'place')),
+          );
         } else {
           if (map['createdAt'] == null || map['updatedAt'] == null) {
             needsMigration = true;
@@ -121,18 +130,30 @@ class PlaceRepositoryLocal implements PlaceRepository {
   @override
   Future<void> saveSavedPlaces(List<PlaceSearchResult> places) async {
     final now = DateTime.now().toUtc();
-    final updated = places.map((p) {
-      return p.copyWith(
-        id: p.effectiveId,
-        createdAt: p.effectiveCreatedAt,
-        updatedAt: now,
-      );
-    }).toList();
-
-    await _store.writeJson(
-      LocalStore.keySavedPlaces,
-      updated.map((p) => p.toJson()).toList(),
-    );
+    // Atomically stamp updatedAt only on newly added or modified saved places.
+    await _store.writeJsonWith(LocalStore.keySavedPlaces, (previous) {
+      final storedById = indexStoredJsonList(previous);
+      final updated = places.map((p) {
+        final safeId = p.id.trim().isEmpty
+            ? generateId('place')
+            : sanitizeFirestoreId(p.id, prefix: 'place');
+        final normalized = safeId == p.id ? p : p.copyWith(id: safeId);
+        final prevJson = storedById[safeId];
+        final timestamps = resolveRecordTimestamps(
+          previousJson: prevJson,
+          nextJson: normalized.toJson(),
+          modelCreatedAt: normalized.createdAt,
+          modelUpdatedAt: normalized.updatedAt,
+          nowUtc: now,
+        );
+        return normalized.copyWith(
+          id: safeId,
+          createdAt: timestamps.createdAt,
+          updatedAt: timestamps.updatedAt,
+        );
+      }).toList();
+      return updated.map((p) => p.toJson()).toList();
+    });
   }
 
   @override
@@ -165,9 +186,15 @@ class PlaceRepositoryLocal implements PlaceRepository {
           continue;
         }
 
-        if (place.id.isEmpty || map['id'] == null || (map['id'] as String).isEmpty) {
+        final rawId = map['id']?.toString().trim() ?? '';
+        if (rawId.isEmpty) {
           needsMigration = true;
-          places.add(place.copyWith(id: 'recent_${DateTime.now().millisecondsSinceEpoch}_$i'));
+          places.add(place.copyWith(id: generateId('recent')));
+        } else if (!isFirestoreSafeId(rawId)) {
+          needsMigration = true;
+          places.add(
+            place.copyWith(id: sanitizeFirestoreId(rawId, prefix: 'recent')),
+          );
         } else {
           if (map['createdAt'] == null || map['updatedAt'] == null) {
             needsMigration = true;
@@ -187,18 +214,30 @@ class PlaceRepositoryLocal implements PlaceRepository {
   @override
   Future<void> saveRecentPlaces(List<PlaceSearchResult> places) async {
     final now = DateTime.now().toUtc();
-    final updated = places.map((p) {
-      return p.copyWith(
-        id: p.effectiveId,
-        createdAt: p.effectiveCreatedAt,
-        updatedAt: now,
-      );
-    }).toList();
-
-    await _store.writeJson(
-      LocalStore.keyRecentPlaces,
-      updated.map((p) => p.toJson()).toList(),
-    );
+    // Atomically stamp updatedAt only on newly added or modified recent places.
+    await _store.writeJsonWith(LocalStore.keyRecentPlaces, (previous) {
+      final storedById = indexStoredJsonList(previous);
+      final updated = places.map((p) {
+        final safeId = p.id.trim().isEmpty
+            ? generateId('recent')
+            : sanitizeFirestoreId(p.id, prefix: 'recent');
+        final normalized = safeId == p.id ? p : p.copyWith(id: safeId);
+        final prevJson = storedById[safeId];
+        final timestamps = resolveRecordTimestamps(
+          previousJson: prevJson,
+          nextJson: normalized.toJson(),
+          modelCreatedAt: normalized.createdAt,
+          modelUpdatedAt: normalized.updatedAt,
+          nowUtc: now,
+        );
+        return normalized.copyWith(
+          id: safeId,
+          createdAt: timestamps.createdAt,
+          updatedAt: timestamps.updatedAt,
+        );
+      }).toList();
+      return updated.map((p) => p.toJson()).toList();
+    });
   }
 
   @override

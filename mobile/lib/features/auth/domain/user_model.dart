@@ -1,9 +1,8 @@
-import '../../../core/data/account_model.dart';
+import 'auth_service.dart';
 
-/// CAMP Rider User Model representing an authenticated rider profile.
+/// CAMP Rider User Model representing an authenticated rider session.
 ///
-/// Contains user identity details loaded from the active [AccountModel].
-/// No hardcoded default account exists.
+/// Built from the active [AuthUser] returned by [AuthService] (Firebase Auth).
 class RiderUser {
   /// Creates an immutable rider user instance.
   const RiderUser({
@@ -11,21 +10,34 @@ class RiderUser {
     required this.name,
     required this.email,
     required this.phone,
+    this.emailVerified = false,
     this.memberSince,
   });
 
-  /// Factory creating an authenticated [RiderUser] from an [AccountModel].
-  factory RiderUser.fromAccount(AccountModel account) {
+  /// Factory creating an authenticated [RiderUser] from an [AuthUser].
+  factory RiderUser.fromAuthUser(
+    AuthUser user, {
+    String? nameOverride,
+    String? phoneOverride,
+  }) {
+    final resolvedName = (nameOverride != null && nameOverride.trim().isNotEmpty)
+        ? nameOverride.trim()
+        : user.displayName.trim();
+    final resolvedPhone =
+        (phoneOverride != null && phoneOverride.trim().isNotEmpty)
+            ? phoneOverride.trim()
+            : user.phoneNumber.trim();
     return RiderUser(
-      id: account.id,
-      name: account.name,
-      email: account.email,
-      phone: account.phone,
-      memberSince: account.createdAt,
+      id: user.uid,
+      name: resolvedName,
+      email: user.email,
+      phone: resolvedPhone,
+      emailVerified: user.emailVerified,
+      memberSince: user.createdAt,
     );
   }
 
-  /// Unique rider identifier.
+  /// Unique rider identifier (Firebase Auth UID).
   final String id;
 
   /// Full display name of the rider.
@@ -37,6 +49,9 @@ class RiderUser {
   /// Contact telephone number.
   final String phone;
 
+  /// Whether the rider's email address is verified.
+  final bool emailVerified;
+
   /// Registration date of the rider account.
   final DateTime? memberSince;
 
@@ -46,6 +61,7 @@ class RiderUser {
     String? name,
     String? email,
     String? phone,
+    bool? emailVerified,
     DateTime? memberSince,
   }) {
     return RiderUser(
@@ -53,6 +69,7 @@ class RiderUser {
       name: name ?? this.name,
       email: email ?? this.email,
       phone: phone ?? this.phone,
+      emailVerified: emailVerified ?? this.emailVerified,
       memberSince: memberSince ?? this.memberSince,
     );
   }

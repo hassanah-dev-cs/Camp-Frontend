@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import '../../../core/data/app_repositories.dart';
 import '../../../core/data/profile_repository.dart';
 import '../../../core/data/profile_repository_local.dart';
+import '../../../core/utils/image_storage_helper.dart';
 import '../../auth/controllers/auth_controller.dart';
 import '../domain/emergency_contact_model.dart';
 import '../domain/user_profile_model.dart';
@@ -18,6 +19,10 @@ class ProfileController extends ChangeNotifier {
 
   @visibleForTesting
   set repository(ProfileRepository repo) => _repository = repo;
+
+  String _id = 'profile-default';
+  DateTime? _createdAt;
+  DateTime? _updatedAt;
 
   String? _fullName;
   String? _username;
@@ -104,11 +109,38 @@ class ProfileController extends ChangeNotifier {
   /// Country calling code last used by the rider (digits only, e.g. '92', '966').
   String? get lastUsedCountryCode => _lastUsedCountryCode;
 
+  /// Sets the in-memory profile ID (and optional fallback identity fields) without
+  /// triggering a repository write.
+  void setAuthIdentityInMemory({
+    required String id,
+    String? fullName,
+    String? email,
+    String? phone,
+  }) {
+    if (id.trim().isNotEmpty) _id = id.trim();
+    if ((_fullName == null || _fullName!.trim().isEmpty) &&
+        fullName != null &&
+        fullName.trim().isNotEmpty) {
+      _fullName = fullName.trim();
+    }
+    if ((_email == null || _email!.trim().isEmpty) &&
+        email != null &&
+        email.trim().isNotEmpty) {
+      _email = email.trim();
+    }
+    if ((_phone == null || _phone!.trim().isEmpty) &&
+        phone != null &&
+        phone.trim().isNotEmpty) {
+      _phone = phone.trim();
+    }
+  }
+
   /// Update profile attributes and persist to [ProfileRepository].
   ///
   /// Awaits storage write before calling [notifyListeners] to ensure
   /// all observing screens receive fully committed data.
   Future<void> updateProfile({
+    String? id,
     String? fullName,
     String? username,
     String? email,
@@ -128,6 +160,7 @@ class ProfileController extends ChangeNotifier {
     String? allergies,
     String? medicalNotes,
   }) async {
+    if (id != null && id.trim().isNotEmpty) _id = id.trim();
     if (fullName != null) _fullName = fullName;
     if (username != null) _username = username;
     if (email != null) _email = email;
@@ -222,9 +255,11 @@ class ProfileController extends ChangeNotifier {
   /// Await completion of all pending storage writes.
   Future<void> flush() => _repository.flush();
 
-  /// Reset in-memory state for testing.
-  @visibleForTesting
-  void resetForTesting() {
+  /// Clears in-memory profile state (e.g. on sign-out) without touching disk.
+  void reset() {
+    _id = 'profile-default';
+    _createdAt = null;
+    _updatedAt = null;
     _fullName = null;
     _username = null;
     _email = null;
@@ -240,9 +275,15 @@ class ProfileController extends ChangeNotifier {
     _bloodGroup = '';
     _allergies = null;
     _medicalNotes = null;
+    notifyListeners();
+  }
+
+  /// Reset in-memory state for testing.
+  @visibleForTesting
+  void resetForTesting() {
     _lastUsedCountryCode = null;
     _repository = AppRepositories.instance.profileRepository;
-    notifyListeners();
+    reset();
   }
 
   /// Load profile and last used country code from repository.
@@ -254,6 +295,9 @@ class ProfileController extends ChangeNotifier {
     try {
       final profile = await repo.loadProfile();
       if (profile != null) {
+        _id = profile.id;
+        _createdAt = profile.createdAt;
+        _updatedAt = profile.updatedAt;
         _fullName = profile.fullName;
         _username = profile.username;
         _email = profile.email;
@@ -269,6 +313,16 @@ class ProfileController extends ChangeNotifier {
         _bloodGroup = profile.bloodGroup;
         _allergies = profile.allergies;
         _medicalNotes = profile.medicalNotes;
+
+        // One-time migration: move legacy temp-cache avatars into app documents
+        // or clear broken paths if the file is already gone.
+        if (_avatarPath != null && _avatarPath!.isNotEmpty) {
+          final migrated = await migrateProfileAvatarIfNeeded(_avatarPath);
+          if (migrated != _avatarPath) {
+            _avatarPath = migrated;
+            await save(repo);
+          }
+        }
         notifyListeners();
       }
       _lastUsedCountryCode = await repo.loadLastUsedCountryCode();
@@ -277,10 +331,14 @@ class ProfileController extends ChangeNotifier {
     }
   }
 
-  /// Save profile to repository.
+  /// Save profile to repository, preserving the loaded id and createdAt.
   Future<void> save([dynamic source]) async {
     final repo = resolveProfileRepository(source, _repository);
+    _createdAt ??= DateTime.now().toUtc();
     final profile = UserProfile(
+      id: _id,
+      createdAt: _createdAt,
+      updatedAt: _updatedAt,
       fullName: _fullName,
       username: _username,
       email: _email,

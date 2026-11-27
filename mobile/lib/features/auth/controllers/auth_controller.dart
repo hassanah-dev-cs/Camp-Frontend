@@ -1,20 +1,41 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
-import '../../../core/data/account_model.dart';
-import '../../../core/data/account_repository.dart';
+
 import '../../../core/data/app_repositories.dart';
-import '../../../core/data/password_hasher.dart';
+import '../../../core/storage/local_store.dart';
+import '../../../core/sync/cloud_sync_service.dart';
 import '../../dashboard/controllers/profile_controller.dart';
+import '../../garage/controllers/active_bike_controller.dart';
+import '../../garage/services/fuel_tracker_service.dart';
+import '../../maintenance/controllers/maintenance_controller.dart';
+import '../../maintenance/controllers/post_ride_report_controller.dart';
+import '../../maintenance/controllers/service_visit_controller.dart';
+import '../../maintenance/controllers/trip_budget_controller.dart';
+import '../../mechanics/controllers/mechanic_controller.dart';
+import '../../settings/controllers/settings_controller.dart';
+import '../../voice_copilot/controllers/voice_chat_controller.dart';
+import '../domain/auth_service.dart';
 import '../domain/auth_state.dart';
+import '../domain/firebase_auth_service.dart';
 import '../domain/user_model.dart';
 
-/// Controller handling Rider Authentication, Local Account Lifecycle, and Session State.
+/// Controller handling Rider Authentication, Firebase Auth sessions, and
+/// per-user local data isolation.
 ///
-/// Backed by [AccountRepository] and [SessionRepository] from [AppRepositories].
-/// All passwords are encrypted with salted HMAC-SHA256 digests and verified
-/// using constant-time comparison. No hardcoded default account or test fakes exist.
+/// Uses [AuthService] ([FirebaseAuthService] in production, swappable fake in
+/// tests). Never logs or prints passwords, tokens, or full email addresses.
 class AuthController extends ChangeNotifier {
-  AuthController._();
-  static final AuthController instance = AuthController._();
+  AuthController({AuthService? authService}) : _authServiceOverride = authService;
+
+  static AuthController instance = AuthController();
+
+  AuthService? _authServiceOverride;
+  AuthService get _authService =>
+      _authServiceOverride ??= FirebaseAuthService();
+
+  /// Replaces the backing [AuthService] (e.g. injecting a fake in tests).
+  set authService(AuthService service) => _authServiceOverride = service;
 
   AuthState _state = const AuthState();
   AuthState get state => _state;
@@ -23,38 +44,33 @@ class AuthController extends ChangeNotifier {
   bool get isAuthenticated => _state.isAuthenticated;
   bool get isLoading => _state.isLoading;
 
-  AccountRepository get _accountRepo => AppRepositories.instance.accountRepository;
-
-  /// Loads any active session persisted in [AccountRepository].
-  ///
-  /// Restores [currentUser] and profile state if a valid account ID is found.
-  Future<void> load([AccountRepository? repo]) async {
-    final accountRepo = repo ?? _accountRepo;
-    final accountId = await accountRepo.getCurrentAccountId();
-
-    if (accountId != null && accountId.isNotEmpty) {
-      final account = await accountRepo.findById(accountId);
-      if (account != null) {
-        final rider = RiderUser.fromAccount(account);
-        _state = _state.copyWith(
-          status: AuthStatus.authenticated,
-          currentUser: rider,
-          errorMessage: null,
-        );
-        await AppRepositories.instance.sessionRepository.setLoggedIn(true);
-
-        // Keep profile synchronization in agreement with authenticated account
-        ProfileController.instance.updateProfile(
-          fullName: account.name,
-          email: account.email,
-          phone: account.phone,
-        );
-
-        notifyListeners();
-        return;
-      }
+  /// Restores any persisted Firebase Auth session (works offline via cached
+  /// Firebase credentials), scopes [LocalStore] to the signed-in user's UID,
+  /// adopts any pre-Firebase unscoped data once, and loads all user-scoped
+  /// controllers.
+  Future<void> load([AuthService? service]) async {
+    if (service != null) {
+      _authServiceOverride = service;
     }
 
+    try {
+      await LocalStore.instance.cleanupLegacyAuthKeys();
+    } catch (_) {}
+
+    AuthUser? authUser;
+    try {
+      authUser = _authService.currentUser;
+    } catch (_) {
+      authUser = null;
+    }
+
+    if (authUser != null) {
+      await _activateUserSession(authUser);
+      return;
+    }
+
+    LocalStore.instance.setUserScope(null);
+    _resetUserControllers();
     _state = const AuthState(status: AuthStatus.unauthenticated);
     notifyListeners();
   }
@@ -92,9 +108,38 @@ class AuthController extends ChangeNotifier {
     return strength.clamp(1, 4);
   }
 
-  /// Authenticates an existing local rider using [riderIdOrEmail] and [password].
+  /// Maps [AuthServiceException] codes into friendly, privacy-safe messages.
   ///
-  /// Performs case-insensitive email lookup and constant-time password verification.
+  /// Intentionally combines wrong-password and user-not-found into a single
+  /// message so sign-in never reveals whether an email is registered.
+  static String mapAuthError(AuthServiceException e) {
+    switch (e.code) {
+      case 'invalid-credential':
+      case 'wrong-password':
+      case 'user-not-found':
+      case 'INVALID_LOGIN_CREDENTIALS':
+        return 'Invalid email or password.';
+      case 'email-already-in-use':
+        return 'An account with this email already exists.';
+      case 'weak-password':
+        return 'Password is too weak. Use at least 8 characters with letters and numbers.';
+      case 'invalid-email':
+        return 'Please enter a valid email address.';
+      case 'network-request-failed':
+        return 'No internet connection. Please check your network and try again.';
+      case 'too-many-requests':
+        return 'Too many attempts. Please wait a moment and try again.';
+      case 'requires-recent-login':
+        return 'For your security, please sign in again before changing your password.';
+      case 'user-disabled':
+        return 'This account has been disabled.';
+      default:
+        return 'Something went wrong. Please try again.';
+    }
+  }
+
+  /// Authenticates an existing rider via Firebase Auth using [riderIdOrEmail]
+  /// and [password], then scopes local storage and loads that user's data.
   Future<bool> signIn({
     required String riderIdOrEmail,
     required String password,
@@ -117,58 +162,33 @@ class AuthController extends ChangeNotifier {
     );
     notifyListeners();
 
-    final account = await _accountRepo.findByEmail(cleanEmail);
-    if (account == null) {
+    try {
+      final authUser = await _authService.signIn(
+        email: cleanEmail,
+        password: cleanPassword,
+      );
+      await _activateUserSession(authUser);
+      return true;
+    } on AuthServiceException catch (e) {
       _state = _state.copyWith(
         status: AuthStatus.error,
-        errorMessage: 'No account found for this email.',
+        errorMessage: mapAuthError(e),
+      );
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _state = _state.copyWith(
+        status: AuthStatus.error,
+        errorMessage: 'Something went wrong. Please try again.',
       );
       notifyListeners();
       return false;
     }
-
-    final passwordValid = PasswordHasher.verify(
-      candidatePassword: cleanPassword,
-      salt: account.salt,
-      expectedHash: account.passwordHash,
-    );
-
-    if (!passwordValid) {
-      _state = _state.copyWith(
-        status: AuthStatus.error,
-        errorMessage: 'Incorrect password.',
-      );
-      notifyListeners();
-      return false;
-    }
-
-    // Authentication succeeded: persist active session
-    final rider = RiderUser.fromAccount(account);
-    _state = _state.copyWith(
-      status: AuthStatus.authenticated,
-      currentUser: rider,
-      errorMessage: null,
-    );
-
-    await _accountRepo.setCurrentAccountId(account.id);
-    await AppRepositories.instance.sessionRepository.setLoggedIn(true);
-
-    // Synchronize rider profile with account details
-    ProfileController.instance.updateProfile(
-      fullName: account.name,
-      email: account.email,
-      phone: account.phone,
-    );
-
-    notifyListeners();
-    return true;
   }
 
-  /// Registers a new rider account locally.
-  ///
-  /// Validates input requirements (name, email format, phone, 8+ character password)
-  /// and checks for existing duplicate emails. Generates a random salt and securely
-  /// hashes the password before persistence.
+  /// Registers a new rider account via Firebase Auth, saves [fullName] as the
+  /// Firebase display name, triggers a best-effort verification email without
+  /// blocking sign-up, and initializes the user's isolated profile and data.
   Future<bool> signUp({
     required String fullName,
     required String email,
@@ -223,116 +243,128 @@ class AuthController extends ChangeNotifier {
     );
     notifyListeners();
 
-    // Check for duplicate account email
-    final existing = await _accountRepo.findByEmail(cleanEmail);
-    if (existing != null) {
+    try {
+      final authUser = await _authService.signUp(
+        email: cleanEmail,
+        password: cleanPassword,
+        displayName: cleanName,
+      );
+
+      // Send verification email without blocking access to the app.
+      unawaited(_authService.sendEmailVerification());
+
+      await _activateUserSession(
+        authUser,
+        nameOverride: cleanName,
+        phoneOverride: cleanPhone,
+      );
+      return true;
+    } on AuthServiceException catch (e) {
       _state = _state.copyWith(
         status: AuthStatus.error,
-        errorMessage: 'An account with this email already exists.',
+        errorMessage: mapAuthError(e),
+      );
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _state = _state.copyWith(
+        status: AuthStatus.error,
+        errorMessage: 'Something went wrong. Please try again.',
+      );
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Sends a Firebase password reset email to [email].
+  Future<bool> requestPasswordReset(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+    if (cleanEmail.isEmpty || !emailRegex.hasMatch(cleanEmail)) {
+      _state = _state.copyWith(
+        status: AuthStatus.error,
+        errorMessage: 'Please enter a valid email address.',
       );
       notifyListeners();
       return false;
     }
 
-    // Generate cryptographic salt and salted hash
-    final salt = PasswordHasher.generateSalt();
-    final hash = PasswordHasher.hashPassword(cleanPassword, salt);
-    final now = DateTime.now().toUtc();
-    final newAccount = AccountModel(
-      id: 'acc-${DateTime.now().millisecondsSinceEpoch}',
-      name: cleanName,
-      email: cleanEmail,
-      phone: cleanPhone,
-      passwordHash: hash,
-      salt: salt,
-      createdAt: now,
-      updatedAt: now,
-    );
-
-    await _accountRepo.saveAccount(newAccount);
-    await _accountRepo.setCurrentAccountId(newAccount.id);
-    await AppRepositories.instance.sessionRepository.setLoggedIn(true);
-
-    final newUser = RiderUser.fromAccount(newAccount);
     _state = _state.copyWith(
-      status: AuthStatus.authenticated,
-      currentUser: newUser,
-      errorMessage: null,
-    );
-
-    // Populate rider profile
-    ProfileController.instance.updateProfile(
-      fullName: newAccount.name,
-      email: newAccount.email,
-      phone: newAccount.phone,
-    );
-
-    notifyListeners();
-    return true;
-  }
-
-  /// Request password reset information.
-  ///
-  /// Since CAMP operates offline without an online backend, this does not fake
-  /// an email dispatch.
-  Future<bool> requestPasswordReset(String email) async {
-    _state = _state.copyWith(
-      status: AuthStatus.unauthenticated,
+      status: AuthStatus.authenticating,
       errorMessage: null,
     );
     notifyListeners();
-    return true;
+
+    try {
+      await _authService.sendPasswordResetEmail(cleanEmail);
+      _state = _state.copyWith(
+        status: AuthStatus.unauthenticated,
+        errorMessage: null,
+      );
+      notifyListeners();
+      return true;
+    } on AuthServiceException catch (e) {
+      // Do not reveal whether an account exists on user-not-found.
+      if (e.code == 'user-not-found') {
+        _state = _state.copyWith(
+          status: AuthStatus.unauthenticated,
+          errorMessage: null,
+        );
+        notifyListeners();
+        return true;
+      }
+      _state = _state.copyWith(
+        status: AuthStatus.error,
+        errorMessage: mapAuthError(e),
+      );
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _state = _state.copyWith(
+        status: AuthStatus.error,
+        errorMessage: 'Something went wrong. Please try again.',
+      );
+      notifyListeners();
+      return false;
+    }
   }
 
-  /// Signs out the active rider session.
-  ///
-  /// Clears the active session account ID while preserving all saved local accounts.
+  /// Signs out the active rider session, flushes pending writes, clears the
+  /// active user storage scope, and resets all in-memory controllers so another
+  /// account cannot see this rider's data.
   Future<void> signOut() async {
+    try {
+      if (FuelTrackerService.instance.isRiding) {
+        await FuelTrackerService.instance.stopRide();
+      }
+    } catch (_) {}
+
+    try {
+      await CloudSyncService.instance.stopSession();
+    } catch (_) {}
+
+    try {
+      await AppRepositories.instance.flush();
+    } catch (_) {}
+
+    try {
+      await _authService.signOut();
+    } catch (_) {}
+
+    LocalStore.instance.setUserScope(null);
+    _resetUserControllers();
     _state = const AuthState(status: AuthStatus.unauthenticated);
-    try {
-      await AppRepositories.instance.sessionRepository.clearSession();
-    } catch (_) {}
-    try {
-      await AppRepositories.instance.accountRepository
-          .clearCurrentAccount()
-          .timeout(const Duration(milliseconds: 200), onTimeout: () {});
-    } catch (_) {}
     notifyListeners();
   }
 
-  /// Changes the password for the currently signed-in rider account.
-  ///
-  /// Enforces validation rules in strict order:
-  /// 1. Current password must match the stored salted hash: 'Current password is incorrect.'
-  /// 2. New password must be at least 8 characters: 'Use at least 8 characters.'
-  /// 3. New password must differ from current password: 'New password must be different.'
-  /// 4. Confirm password must match new password: 'Passwords do not match.'
-  ///
-  /// On success:
-  /// - Generates a new cryptographic salt using [PasswordHasher.generateSalt].
-  /// - Computes HMAC-SHA256 digest using [PasswordHasher.hashPassword].
-  /// - Persists updated [AccountModel] with new [updatedAt] timestamp into [AccountRepository].
-  /// - Keeps the rider authenticated.
-  /// - Passwords are never logged or stored in plain text.
+  /// Changes the password for the currently signed-in rider account via
+  /// Firebase Auth re-authentication + `updatePassword`.
   Future<ChangePasswordResult> changePassword({
     required String currentPassword,
     required String newPassword,
     required String confirmPassword,
   }) async {
-    final accountRepo = AppRepositories.instance.accountRepository;
-    final accountId = await accountRepo.getCurrentAccountId();
-    AccountModel? account;
-    if (accountId != null && accountId.isNotEmpty) {
-      account = await accountRepo.findById(accountId);
-    }
-    if (account == null && currentUser != null && currentUser!.email.isNotEmpty) {
-      account = await accountRepo.findByEmail(currentUser!.email);
-    }
-    if (account == null && ProfileController.instance.email.isNotEmpty) {
-      account = await accountRepo.findByEmail(ProfileController.instance.email);
-    }
-
-    if (account == null) {
+    if (currentUser == null) {
       return const ChangePasswordResult(
         success: false,
         errorMessage: 'No active account found. Please sign in again.',
@@ -340,13 +372,8 @@ class AuthController extends ChangeNotifier {
       );
     }
 
-    // 1. Current password must match the signed-in account
-    final isCurrentValid = PasswordHasher.verify(
-      candidatePassword: currentPassword,
-      salt: account.salt,
-      expectedHash: account.passwordHash,
-    );
-    if (!isCurrentValid) {
+    // 1. Current password must be provided
+    if (currentPassword.isEmpty) {
       return const ChangePasswordResult(
         success: false,
         errorMessage: 'Current password is incorrect.',
@@ -381,25 +408,198 @@ class AuthController extends ChangeNotifier {
       );
     }
 
-    // 5. Success: generate new salt and hash, save to AccountRepository
+    // 5. Re-authenticate with Firebase and update password
     try {
-      final newSalt = PasswordHasher.generateSalt();
-      final newHash = PasswordHasher.hashPassword(newPassword, newSalt);
-      final updatedAccount = account.copyWith(
-        passwordHash: newHash,
-        salt: newSalt,
-        updatedAt: DateTime.now().toUtc(),
+      await _authService.changePassword(
+        currentPassword: currentPassword,
+        newPassword: newPassword,
       );
-
-      await accountRepo.saveAccount(updatedAccount);
       return const ChangePasswordResult(success: true);
+    } on AuthServiceException catch (e) {
+      if (e.code == 'wrong-password' ||
+          e.code == 'invalid-credential' ||
+          e.code == 'INVALID_LOGIN_CREDENTIALS') {
+        return const ChangePasswordResult(
+          success: false,
+          errorMessage: 'Current password is incorrect.',
+          errorField: ChangePasswordField.current,
+        );
+      }
+      if (e.code == 'weak-password') {
+        return ChangePasswordResult(
+          success: false,
+          errorMessage: mapAuthError(e),
+          errorField: ChangePasswordField.newPassword,
+        );
+      }
+      return ChangePasswordResult(
+        success: false,
+        errorMessage: mapAuthError(e),
+        errorField: ChangePasswordField.general,
+      );
     } catch (_) {
       return const ChangePasswordResult(
         success: false,
-        errorMessage: 'Unable to update password due to storage error. Please try again.',
+        errorMessage: 'Something went wrong. Please try again.',
         errorField: ChangePasswordField.general,
       );
     }
+  }
+
+  /// Activates the local per-user storage namespace for [authUser], adopts any
+  /// pre-Firebase unscoped data once, loads all user-scoped controllers, and
+  /// syncs the rider's profile with their Firebase UID, name, email, and phone.
+  Future<void> _activateUserSession(
+    AuthUser authUser, {
+    String? nameOverride,
+    String? phoneOverride,
+  }) async {
+    // 1. Adopt any pre-Firebase unscoped data once into this user's namespace.
+    try {
+      await LocalStore.instance.adoptLegacyDataForUser(authUser.uid);
+    } catch (_) {}
+
+    // 2. Scope LocalStore to this user's UID and clear stale in-memory state.
+    LocalStore.instance.setUserScope(authUser.uid);
+    _resetUserControllers();
+
+    // 3. Load all per-user controllers from this user's namespace.
+    final repos = AppRepositories.instance;
+    try {
+      await ActiveBikeController.instance.load(repos.bikeRepository);
+    } catch (_) {}
+    try {
+      await SettingsController.instance.load(repos.settingsRepository);
+    } catch (_) {}
+    try {
+      await PostRideReportController.instance.load(repos.rideReportRepository);
+    } catch (_) {}
+    try {
+      await TripBudgetController.instance.load(repos.financeRepository);
+    } catch (_) {}
+    try {
+      await ProfileController.instance.load(repos.profileRepository);
+    } catch (_) {}
+    try {
+      await MechanicController.instance.load(repos.mechanicRepository);
+    } catch (_) {}
+    try {
+      await ServiceVisitController.instance.load(repos.serviceVisitRepository);
+    } catch (_) {}
+    try {
+      await MaintenanceController.instance.loadMaintenanceItems();
+    } catch (_) {}
+    try {
+      await VoiceChatController.instance.load();
+    } catch (_) {}
+    try {
+      if (await repos.bikeRepository.isFirstRun()) {
+        await repos.bikeRepository.markFirstRunCompleted();
+      }
+    } catch (_) {}
+
+    // 4. On explicit sign-up (where nameOverride/phoneOverride are provided) or
+    // when no local profile exists yet, seed ProfileController before cloud sync.
+    // On sign-in / app start, run cloud sync first so a remote profile on another
+    // phone is pulled before filling any missing profile fields.
+    final bool isExplicitSignUp =
+        (nameOverride != null && nameOverride.trim().isNotEmpty) ||
+            (phoneOverride != null && phoneOverride.trim().isNotEmpty);
+
+    if (isExplicitSignUp || !CloudSyncService.instance.isConfigured) {
+      await _syncProfileWithAuthUser(
+        authUser,
+        nameOverride: nameOverride,
+        phoneOverride: phoneOverride,
+      );
+      try {
+        await CloudSyncService.instance.startSession(authUser.uid);
+      } catch (_) {}
+    } else {
+      try {
+        await CloudSyncService.instance.startSession(authUser.uid);
+      } catch (_) {}
+      final existingProfile =
+          await LocalStore.instance.readJson(LocalStore.keyProfile);
+      if (existingProfile == null) {
+        ProfileController.instance.setAuthIdentityInMemory(
+          id: authUser.uid,
+          fullName: authUser.displayName,
+          email: authUser.email,
+          phone: authUser.phoneNumber,
+        );
+      } else {
+        ProfileController.instance.setAuthIdentityInMemory(id: authUser.uid);
+      }
+    }
+
+    final resolvedName = (nameOverride != null && nameOverride.trim().isNotEmpty)
+        ? nameOverride.trim()
+        : (ProfileController.instance.fullName.trim().isNotEmpty
+            ? ProfileController.instance.fullName.trim()
+            : authUser.displayName.trim());
+    final resolvedPhone =
+        (phoneOverride != null && phoneOverride.trim().isNotEmpty)
+            ? phoneOverride.trim()
+            : (ProfileController.instance.phone.trim().isNotEmpty
+                ? ProfileController.instance.phone.trim()
+                : authUser.phoneNumber.trim());
+
+    final rider = RiderUser.fromAuthUser(
+      authUser,
+      nameOverride: resolvedName,
+      phoneOverride: resolvedPhone,
+    );
+    _state = AuthState(
+      status: AuthStatus.authenticated,
+      currentUser: rider,
+      errorMessage: null,
+    );
+
+    notifyListeners();
+  }
+
+  Future<void> _syncProfileWithAuthUser(
+    AuthUser authUser, {
+    String? nameOverride,
+    String? phoneOverride,
+  }) async {
+    final currentProfileName = ProfileController.instance.fullName.trim();
+    final currentProfilePhone = ProfileController.instance.phone.trim();
+
+    final resolvedName = (nameOverride != null && nameOverride.trim().isNotEmpty)
+        ? nameOverride.trim()
+        : (currentProfileName.isNotEmpty
+            ? currentProfileName
+            : authUser.displayName.trim());
+    final resolvedPhone =
+        (phoneOverride != null && phoneOverride.trim().isNotEmpty)
+            ? phoneOverride.trim()
+            : (currentProfilePhone.isNotEmpty
+                ? currentProfilePhone
+                : authUser.phoneNumber.trim());
+
+    try {
+      await ProfileController.instance.updateProfile(
+        id: authUser.uid,
+        fullName: resolvedName.isNotEmpty ? resolvedName : null,
+        email: authUser.email.isNotEmpty ? authUser.email : null,
+        phone: resolvedPhone.isNotEmpty ? resolvedPhone : null,
+      );
+    } catch (_) {}
+  }
+
+  /// Resets every singleton controller holding user data in memory.
+  void _resetUserControllers() {
+    ActiveBikeController.instance.reset();
+    PostRideReportController.instance.reset();
+    TripBudgetController.instance.reset();
+    ProfileController.instance.reset();
+    SettingsController.instance.reset();
+    MechanicController.instance.reset();
+    MaintenanceController.instance.reset();
+    ServiceVisitController.instance.reset();
+    VoiceChatController.instance.reset();
   }
 }
 

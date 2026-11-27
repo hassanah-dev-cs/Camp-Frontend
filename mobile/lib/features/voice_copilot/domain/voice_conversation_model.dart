@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../core/utils/id_generator.dart';
+
 /// Represents an individual chat message in a Voice Copilot dialogue.
 ///
 /// Encapsulates message payload, speaker identity, and creation timestamp.
@@ -19,7 +21,7 @@ class VoiceChatMessage {
   factory VoiceChatMessage.fromJson(Map<String, dynamic>? json) {
     if (json == null) {
       return VoiceChatMessage(
-        id: 'msg_${DateTime.now().millisecondsSinceEpoch}',
+        id: generateId('msg'),
         text: '',
         isUser: true,
         timestamp: DateTime.now().toUtc(),
@@ -29,7 +31,7 @@ class VoiceChatMessage {
     final rawId = json['id']?.toString().trim();
     final effectiveId = (rawId != null && rawId.isNotEmpty)
         ? rawId
-        : 'msg_${DateTime.now().millisecondsSinceEpoch}';
+        : generateId('msg');
 
     final text = json['text']?.toString() ?? '';
     final isUser = json['isUser'] == true;
@@ -95,7 +97,7 @@ class VoiceConversation {
     if (json == null) {
       final now = DateTime.now().toUtc();
       return VoiceConversation(
-        id: 'conv_${now.millisecondsSinceEpoch}',
+        id: generateId('conv'),
         title: 'Untitled Chat',
         createdAt: now,
         updatedAt: now,
@@ -103,11 +105,11 @@ class VoiceConversation {
       );
     }
 
-    // Tolerant ID extraction with fallback timestamp identifier
+    // Tolerant ID extraction with fallback UUID identifier
     final rawId = json['id']?.toString().trim();
     final effectiveId = (rawId != null && rawId.isNotEmpty)
         ? rawId
-        : 'conv_${DateTime.now().millisecondsSinceEpoch}';
+        : generateId('conv');
 
     // Tolerant title extraction defaulting to a generic placeholder
     final rawTitle = json['title']?.toString().trim();

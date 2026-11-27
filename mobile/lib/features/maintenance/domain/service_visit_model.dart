@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/utils/id_generator.dart';
 import 'trip_budget_model.dart';
 
 /// Domain model representing a planned or historical motorcycle workshop/mechanic service visit.
@@ -32,7 +33,7 @@ class ServiceVisit {
     final rawId = json['id'] as String?;
     final effectiveId = (rawId != null && rawId.trim().isNotEmpty)
         ? rawId.trim()
-        : 'visit-${DateTime.now().millisecondsSinceEpoch}';
+        : generateId('visit');
 
     final parsedDt = DateTime.tryParse(json['dateTime'] as String? ?? '') ??
         DateTime.now().add(const Duration(days: 7));

@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
 import '../../../core/constants/app_info.dart';
+import '../../../core/utils/id_generator.dart';
 import 'place_label_builder.dart';
 
 /// Public Nominatim server URL. Replace with dedicated Nominatim instance in production.
@@ -26,7 +27,10 @@ class PlaceSearchResult {
     final lat = (json['latitude'] as num?)?.toDouble() ?? 0.0;
     final lng = (json['longitude'] as num?)?.toDouble() ?? 0.0;
     final name = (json['name'] as String?) ?? '';
-    final rawId = (json['id'] as String?) ?? '';
+    final rawId = (json['id'] as String?)?.trim() ?? '';
+    final safeId = rawId.isNotEmpty
+        ? sanitizeFirestoreId(rawId, prefix: 'place')
+        : generateId('place');
     final createdUtc = json['createdAt'] != null
         ? DateTime.tryParse(json['createdAt'] as String)?.toUtc()
         : DateTime.now().toUtc();
@@ -34,7 +38,7 @@ class PlaceSearchResult {
         ? DateTime.tryParse(json['updatedAt'] as String)?.toUtc()
         : createdUtc;
     return PlaceSearchResult(
-      id: rawId.isNotEmpty ? rawId : '${lat}_${lng}_$name',
+      id: safeId,
       name: name,
       displayName: (json['displayName'] as String?) ?? name,
       location: LatLng(lat, lng),
@@ -52,7 +56,15 @@ class PlaceSearchResult {
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
-  String get effectiveId => id.isNotEmpty ? id : '${location.latitude}_${location.longitude}_$name';
+  /// Firestore-safe identifier. Existing valid IDs are preserved; empty or
+  /// unsafe IDs (e.g. containing `/`) are sanitized so they are always valid
+  /// Firestore document IDs.
+  String get effectiveId => id.trim().isNotEmpty
+      ? sanitizeFirestoreId(id, prefix: 'place')
+      : sanitizeFirestoreId(
+          '${location.latitude}_${location.longitude}_$name',
+          prefix: 'place',
+        );
   /// Short secondary line for result lists: the display name without its
   /// leading segment (when that segment just repeats [name]), capped at three
   /// segments. Empty when there is nothing more to show.

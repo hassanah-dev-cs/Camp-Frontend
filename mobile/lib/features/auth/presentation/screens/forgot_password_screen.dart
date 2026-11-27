@@ -11,9 +11,8 @@ import '../widgets/auth_text_field.dart';
 
 /// CAMP Forgot Password Screen.
 ///
-/// Provides an honest offline recovery view. Since online backends are not yet
-/// integrated, this screen informs the rider that email recovery will be available
-/// with online accounts, rather than claiming a reset email was dispatched.
+/// Sends a real Firebase Auth password reset email and shows clear loading,
+/// error, and confirmation states.
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
 
@@ -62,6 +61,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   }
 
   Future<void> _handleReset() async {
+    if (_isLoading) return;
     final email = _emailController.text.trim();
     if (email.isEmpty) {
       _showNotification('Please enter your email address.', isError: true);
@@ -70,17 +70,25 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
     setState(() => _isLoading = true);
 
-    await AuthController.instance.requestPasswordReset(email);
+    final success = await AuthController.instance.requestPasswordReset(email);
 
     if (!mounted) return;
-    setState(() {
-      _isLoading = false;
-      _submitted = true;
-    });
-
-    _showNotification(
-      'Password reset by email will be available when online accounts are added.',
-    );
+    if (success) {
+      setState(() {
+        _isLoading = false;
+        _submitted = true;
+      });
+      _showNotification(
+        'If an account exists for this email, a password reset link has been sent.',
+      );
+    } else {
+      setState(() => _isLoading = false);
+      _showNotification(
+        AuthController.instance.state.errorMessage ??
+            'Could not send password reset email. Please try again.',
+        isError: true,
+      );
+    }
   }
 
   @override
@@ -167,7 +175,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     const SizedBox(height: 6),
                     Text(
                       _submitted
-                          ? 'Password reset by email will be available when online accounts are added.'
+                          ? 'Check your inbox for a password reset link.'
                           : 'Enter your account email to receive password reset instructions.',
                       textAlign: TextAlign.center,
                       style: GoogleFonts.manrope(
@@ -220,7 +228,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(
-                                'Password reset by email will be available when online accounts are added.',
+                                'If an account exists for that email, a password reset link has been sent. Check your inbox and spam folder.',
                                 style: GoogleFonts.manrope(
                                   color: Colors.white,
                                   fontSize: 12.5,

@@ -1,3 +1,4 @@
+import '../../../core/utils/id_generator.dart';
 import '../../maintenance/controllers/trip_budget_controller.dart';
 import '../../maintenance/domain/expense_model.dart';
 import '../controllers/active_bike_controller.dart';
@@ -108,8 +109,9 @@ class FuelRefillService {
       TripBudgetController.instance.updateExpense(updated);
       return updated;
     } else {
+      final now = DateTime.now().toUtc();
       final newExp = Expense(
-        id: 'exp-fuel-${DateTime.now().millisecondsSinceEpoch}',
+        id: generateId('exp-fuel'),
         title: expenseTitle,
         amount: roundedTotal,
         litres: litres,
@@ -124,6 +126,8 @@ class FuelRefillService {
                 ? '${targetBike.make} ${targetBike.modelName}'
                 : null),
         note: note,
+        createdAt: now,
+        updatedAt: now,
       );
       TripBudgetController.instance.addExpense(newExp);
       return newExp;

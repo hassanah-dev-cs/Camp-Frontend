@@ -7,6 +7,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../../core/data/app_repositories.dart';
 import '../../../core/data/place_repository.dart';
+import '../../../core/utils/id_generator.dart';
 import '../../garage/controllers/active_bike_controller.dart';
 import '../../garage/services/fuel_tracker_service.dart';
 import '../../garage/services/tracking_diagnostics.dart';
@@ -14,7 +15,6 @@ import '../../settings/controllers/settings_controller.dart';
 import '../domain/geocoding_service.dart';
 import '../domain/location_service.dart';
 import '../domain/motion_math.dart';
-import '../domain/places_poi_service.dart';
 import '../domain/route_progress.dart';
 import '../domain/routing_service.dart';
 import 'current_place_controller.dart';
@@ -378,15 +378,8 @@ class NavigationController extends ChangeNotifier {
   // Map layer toggle: false = Standard OSM, true = OpenTopoMap
   bool _isTopoLayer = false;
 
-  // POI category selected from the idle-map discovery chips. A selected
-  // category can be tapped again to clear the filter.
-  PoiType? _activePoiFilter;
-
   // ── Getters ────────────────────────────────────────────────────────────────
   NavigationState get state => _state;
-
-  /// POI category currently selected in the map discovery filters, if any.
-  PoiType? get activePoiFilter => _activePoiFilter;
 
   /// Most recent good GPS fix (`accuracy <= 30 m`) used for the map dot, speed,
   /// turn progression, and off-route checks.
@@ -2226,13 +2219,6 @@ class NavigationController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Selects a POI category, or clears it when the active category is tapped
-  /// again.
-  void togglePoiFilter(PoiType type) {
-    _activePoiFilter = _activePoiFilter == type ? null : type;
-    notifyListeners();
-  }
-
   void setMode(String mode) {
     if (_selectedMode == mode) return;
     _selectedMode = mode;
@@ -2279,7 +2265,17 @@ class NavigationController extends ChangeNotifier {
     if (idx >= 0) {
       _savedPlaces.removeAt(idx);
     } else {
-      _savedPlaces.add(place);
+      final now = DateTime.now().toUtc();
+      final safeId = place.id.trim().isEmpty
+          ? generateId('place')
+          : sanitizeFirestoreId(place.id, prefix: 'place');
+      _savedPlaces.add(
+        place.copyWith(
+          id: safeId,
+          createdAt: place.createdAt ?? now,
+          updatedAt: now,
+        ),
+      );
     }
     notifyListeners();
     unawaited(_syncSavedPlaces());
@@ -2295,24 +2291,41 @@ class NavigationController extends ChangeNotifier {
     final here = _latestGoodPosition?.toLatLng();
     if (trimmed.isEmpty || here == null) return false;
 
-    final place = PlaceSearchResult(
-      name: trimmed,
-      // Keep the neighbourhood label as the address line under the name.
-      displayName: _currentPlaceController.lastPlaceLabel ?? trimmed,
-      location: here,
-      category: 'saved',
-    );
-
+    final now = DateTime.now().toUtc();
     final existing = _savedPlaces.indexWhere(
       (p) =>
           MotionMath.distanceBetweenPoints(here, p.location) <=
           savedPlaceMatchRadiusMeters,
     );
     if (existing >= 0) {
-      // Reuse the id so the repository updates the record in place.
-      _savedPlaces[existing] = place.copyWith(id: _savedPlaces[existing].id);
+      // Reuse the id and createdAt so the repository updates the record in place.
+      final prev = _savedPlaces[existing];
+      final existingId = prev.id.trim().isEmpty
+          ? generateId('place')
+          : sanitizeFirestoreId(prev.id, prefix: 'place');
+      _savedPlaces[existing] = PlaceSearchResult(
+        id: existingId,
+        name: trimmed,
+        // Keep the neighbourhood label as the address line under the name.
+        displayName: _currentPlaceController.lastPlaceLabel ?? trimmed,
+        location: here,
+        category: 'saved',
+        createdAt: prev.createdAt ?? now,
+        updatedAt: now,
+      );
     } else {
-      _savedPlaces.add(place);
+      _savedPlaces.add(
+        PlaceSearchResult(
+          id: generateId('place'),
+          name: trimmed,
+          // Keep the neighbourhood label as the address line under the name.
+          displayName: _currentPlaceController.lastPlaceLabel ?? trimmed,
+          location: here,
+          category: 'saved',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
     }
     notifyListeners();
     await _syncSavedPlaces();
@@ -2384,8 +2397,17 @@ class NavigationController extends ChangeNotifier {
   }
 
   void _addRecentPlace(PlaceSearchResult place) {
-    _recentPlaces.removeWhere((p) => p.name == place.name);
-    _recentPlaces.insert(0, place);
+    final now = DateTime.now().toUtc();
+    final safeId = place.id.trim().isEmpty
+        ? generateId('recent')
+        : sanitizeFirestoreId(place.id, prefix: 'recent');
+    final normalized = place.copyWith(
+      id: safeId,
+      createdAt: place.createdAt ?? now,
+      updatedAt: now,
+    );
+    _recentPlaces.removeWhere((p) => p.name == normalized.name);
+    _recentPlaces.insert(0, normalized);
     if (_recentPlaces.length > 5) {
       _recentPlaces.removeLast();
     }
