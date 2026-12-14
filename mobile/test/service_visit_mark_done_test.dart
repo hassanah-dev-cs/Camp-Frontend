@@ -8,8 +8,8 @@ import 'package:camp/features/maintenance/domain/expense_model.dart';
 import 'package:camp/features/maintenance/domain/service_visit_model.dart';
 import 'package:camp/features/maintenance/presentation/widgets/mark_service_visit_done_sheet.dart';
 import 'package:camp/features/maintenance/presentation/widgets/service_visit_card_widget.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/maintenance_test_helpers.dart';

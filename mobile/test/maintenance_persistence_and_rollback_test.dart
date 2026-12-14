@@ -12,8 +12,8 @@ import 'package:camp/features/maintenance/domain/maintenance_item_model.dart';
 import 'package:camp/features/maintenance/domain/service_schedule_item.dart';
 import 'package:camp/features/maintenance/domain/service_visit_model.dart';
 import 'package:camp/features/maintenance/presentation/screens/finance_rig_health_screen.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Test repository that throws on saveServiceSchedule to verify write failure rollback.

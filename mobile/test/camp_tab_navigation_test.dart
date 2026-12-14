@@ -17,8 +17,8 @@ import 'package:camp/features/navigation/presentation/screens/navigation_map_scr
 import 'package:camp/features/navigation/presentation/screens/route_packs_screen.dart';
 import 'package:camp/features/ride_history/presentation/screens/ride_history_screen.dart';
 import 'package:camp/features/settings/presentation/screens/settings_screen.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {

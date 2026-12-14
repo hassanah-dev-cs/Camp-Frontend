@@ -6,9 +6,9 @@ import 'package:camp/features/navigation/controllers/navigation_controller.dart'
 import 'package:camp/features/navigation/domain/geocoding_service.dart';
 import 'package:camp/features/navigation/domain/location_service.dart';
 import 'package:camp/features/navigation/presentation/widgets/nav_location_sheet.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'helpers/fake_geocoding_service.dart';
 import 'helpers/fake_last_known_place_repository.dart';

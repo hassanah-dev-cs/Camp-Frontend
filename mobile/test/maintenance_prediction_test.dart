@@ -13,8 +13,8 @@ import 'package:camp/features/maintenance/presentation/screens/maintenance_scree
 import 'package:camp/features/maintenance/presentation/screens/post_ride_debrief_screen.dart';
 import 'package:camp/features/maintenance/presentation/widgets/carburetor_tab.dart';
 import 'package:camp/features/maintenance/presentation/widgets/post_ride_tab.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/fake_ride_report_repository.dart';

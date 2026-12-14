@@ -12,8 +12,8 @@ import 'package:camp/features/garage/controllers/active_bike_controller.dart';
 import 'package:camp/features/garage/domain/bike_model.dart';
 import 'package:camp/features/navigation/controllers/current_place_controller.dart';
 import 'package:camp/features/navigation/domain/location_service.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/fake_in_progress_ride_repository.dart';

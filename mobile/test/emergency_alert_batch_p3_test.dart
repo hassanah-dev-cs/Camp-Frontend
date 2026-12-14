@@ -6,9 +6,9 @@ import 'package:camp/features/dashboard/domain/emergency_contact_model.dart';
 import 'package:camp/features/dashboard/domain/emergency_phone_helper.dart';
 import 'package:camp/features/dashboard/presentation/screens/edit_profile_screen.dart';
 import 'package:camp/features/emergency_sos/domain/emergency_sos_helpers.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {

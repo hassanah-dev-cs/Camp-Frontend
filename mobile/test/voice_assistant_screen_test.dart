@@ -4,8 +4,8 @@ import 'package:camp/features/mechanics/controllers/mechanic_controller.dart';
 import 'package:camp/features/mechanics/domain/mechanic_model.dart';
 import 'package:camp/features/voice_copilot/controllers/voice_chat_controller.dart';
 import 'package:camp/features/voice_copilot/presentation/screens/voice_assistant_screen.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Test-only subclass under test/ providing isolated state for widget tests.
 class _TestVoiceChatController extends VoiceChatController {}

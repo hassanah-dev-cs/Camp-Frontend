@@ -13,8 +13,8 @@ import 'package:camp/features/emergency_sos/presentation/screens/emergency_qr_sc
 import 'package:camp/features/emergency_sos/presentation/widgets/emergency_contact_card.dart';
 import 'package:camp/features/emergency_sos/presentation/widgets/offline_medical_id_card.dart';
 import 'package:camp/features/navigation/domain/location_service.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeLocationService implements LocationService {

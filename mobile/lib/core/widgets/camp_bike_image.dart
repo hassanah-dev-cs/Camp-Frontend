@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Shared helper widget for displaying a motorcycle image with fallback to placeholder.
 /// Handles asset images, persistent file images, missing files, and null paths.

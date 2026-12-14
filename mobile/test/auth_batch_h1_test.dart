@@ -10,8 +10,8 @@ import 'package:camp/features/auth/presentation/screens/sign_up_screen.dart';
 import 'package:camp/features/auth/presentation/widgets/auth_brand_header.dart';
 import 'package:camp/features/auth/presentation/widgets/auth_google_button.dart';
 import 'package:camp/features/dashboard/controllers/profile_controller.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/fake_auth_service.dart';

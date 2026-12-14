@@ -5,8 +5,8 @@ import 'package:camp/features/garage/domain/bike_model.dart';
 import 'package:camp/features/maintenance/controllers/maintenance_controller.dart';
 import 'package:camp/features/maintenance/domain/service_schedule_item.dart';
 import 'package:camp/features/maintenance/presentation/screens/service_schedule_screen.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/maintenance_test_helpers.dart';

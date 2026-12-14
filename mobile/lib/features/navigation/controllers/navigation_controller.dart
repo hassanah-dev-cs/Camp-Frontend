@@ -15,6 +15,7 @@ import '../../settings/controllers/settings_controller.dart';
 import '../domain/geocoding_service.dart';
 import '../domain/location_service.dart';
 import '../domain/motion_math.dart';
+import '../domain/places_poi_service.dart';
 import '../domain/route_progress.dart';
 import '../domain/routing_service.dart';
 import 'current_place_controller.dart';
@@ -152,6 +153,7 @@ class NavigationController extends ChangeNotifier {
     LocationService? locationService,
     RoutingService? routingService,
     GeocodingService? geocodingService,
+    PlacesPoiService? poiService,
     ActiveBikeController? bikeController,
     PlaceRepository? placeRepository,
     CurrentPlaceController? currentPlaceController,
@@ -159,6 +161,8 @@ class NavigationController extends ChangeNotifier {
         _locationService = locationService ?? const GeolocatorLocationService(),
         _routingService = routingService ?? OsrmRoutingService(),
         _geocodingService = geocodingService ?? NominatimGeocodingService(),
+        _ownsPoiService = poiService == null,
+        _poiService = poiService ?? PlacesPoiService(),
         _bikeController = bikeController ?? ActiveBikeController.instance,
         _ownsCurrentPlaceController = currentPlaceController != null ||
             locationService != null ||
@@ -185,6 +189,8 @@ class NavigationController extends ChangeNotifier {
   final LocationService _locationService;
   final RoutingService _routingService;
   final GeocodingService _geocodingService;
+  final PlacesPoiService _poiService;
+  final bool _ownsPoiService;
   final ActiveBikeController _bikeController;
   final PlaceRepository? _placeRepositoryOverride;
   final CurrentPlaceController _currentPlaceController;
@@ -378,8 +384,19 @@ class NavigationController extends ChangeNotifier {
   // Map layer toggle: false = Standard OSM, true = OpenTopoMap
   bool _isTopoLayer = false;
 
+  // POI discovery filter selected from NavFilterChips and its fetched markers.
+  PoiType? _activePoiFilter;
+  List<PoiMarker> _poiMarkers = const [];
+  int _poiRequestGeneration = 0;
+
   // ── Getters ────────────────────────────────────────────────────────────────
   NavigationState get state => _state;
+
+  /// Currently selected POI discovery filter, or `null` when none is active.
+  PoiType? get activePoiFilter => _activePoiFilter;
+
+  /// Matching POI markers fetched for [activePoiFilter].
+  List<PoiMarker> get poiMarkers => List.unmodifiable(_poiMarkers);
 
   /// Most recent good GPS fix (`accuracy <= 30 m`) used for the map dot, speed,
   /// turn progression, and off-route checks.
@@ -2382,6 +2399,75 @@ class NavigationController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Toggles the active POI discovery [type] filter.
+  ///
+  /// Tapping the active chip clears the filter and empties [poiMarkers].
+  /// Tapping another chip switches to it and fetches matching POIs around
+  /// the rider's last known location, ignoring stale in-flight responses.
+  Future<void> togglePoiFilter(PoiType type) async {
+    if (_disposed) return;
+
+    final int generation = ++_poiRequestGeneration;
+    if (_activePoiFilter == type) {
+      _activePoiFilter = null;
+      _poiMarkers = const [];
+      notifyListeners();
+      return;
+    }
+
+    _activePoiFilter = type;
+    _poiMarkers = const [];
+    notifyListeners();
+
+    final LatLng? center = await _resolveLastKnownLocationForPoi();
+    if (_disposed || generation != _poiRequestGeneration) return;
+    if (center == null) return;
+
+    try {
+      final List<PoiMarker> fetched;
+      switch (type) {
+        case PoiType.mechanic:
+          fetched = _poiService.fetchNearbyMechanics(
+            center,
+            currentLocationName,
+          );
+          break;
+        case PoiType.fuel:
+          fetched = await _poiService.fetchFuelStations(center);
+          break;
+        case PoiType.restStop:
+          fetched = await _poiService.fetchRestStops(center);
+          break;
+      }
+      if (_disposed || generation != _poiRequestGeneration) return;
+      _poiMarkers = List.unmodifiable(fetched);
+      notifyListeners();
+    } catch (e) {
+      if (_disposed || generation != _poiRequestGeneration) return;
+      debugPrint('NavigationController.togglePoiFilter failed: $e');
+    }
+  }
+
+  Future<LatLng?> _resolveLastKnownLocationForPoi() async {
+    final LatLng? inMemory = userLatLng ??
+        _latestRawPosition?.toLatLng() ??
+        _currentPlaceController.lastKnownPosition?.toLatLng();
+    if (inMemory != null) return inMemory;
+
+    try {
+      final bool serviceEnabled =
+          await _locationService.isLocationServiceEnabled();
+      if (_disposed || !serviceEnabled) return null;
+      final bool hasPerm = await _locationService.checkPermission();
+      if (_disposed || !hasPerm) return null;
+      final PositionData? osLast =
+          await _locationService.getLastKnownPosition();
+      return osLast?.toLatLng();
+    } catch (_) {
+      return null;
+    }
+  }
+
   // ── Wakelock Management ────────────────────────────────────────────────────
 
   void _enableWakelock() {
@@ -2418,6 +2504,12 @@ class NavigationController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _poiRequestGeneration++;
+    _activePoiFilter = null;
+    _poiMarkers = const [];
+    if (_ownsPoiService) {
+      _poiService.dispose();
+    }
     SettingsController.instance.removeLocationModeListener(
       restartPositionStreamIfActive,
     );

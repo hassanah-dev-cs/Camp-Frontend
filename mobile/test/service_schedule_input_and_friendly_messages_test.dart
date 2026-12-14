@@ -11,8 +11,8 @@ import 'package:camp/features/maintenance/domain/service_schedule_status_formatt
 import 'package:camp/features/maintenance/presentation/screens/finance_rig_health_screen.dart';
 import 'package:camp/features/maintenance/presentation/screens/maintenance_screen.dart';
 import 'package:camp/features/maintenance/presentation/screens/service_schedule_screen.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/maintenance_test_helpers.dart';

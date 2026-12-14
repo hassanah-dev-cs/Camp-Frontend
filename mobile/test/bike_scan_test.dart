@@ -4,8 +4,8 @@ import 'package:camp/features/bike_scan/presentation/screens/bike_details_screen
 import 'package:camp/features/bike_scan/presentation/screens/bike_scan_screen.dart';
 import 'package:camp/features/garage/controllers/active_bike_controller.dart';
 import 'package:camp/features/garage/domain/bike_model.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   setUp(() {

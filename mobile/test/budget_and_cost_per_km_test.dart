@@ -18,8 +18,8 @@ import 'package:camp/features/maintenance/presentation/widgets/service_visit_car
 import 'package:camp/features/maintenance/presentation/widgets/trip_budget_card_widget.dart';
 import 'package:camp/features/maintenance/services/pdf_report_service.dart';
 import 'package:camp/features/settings/controllers/settings_controller.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/fake_ride_report_repository.dart';

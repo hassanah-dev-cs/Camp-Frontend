@@ -7,8 +7,8 @@ import 'package:camp/features/garage/domain/bike_model.dart';
 import 'package:camp/features/voice_copilot/controllers/voice_chat_controller.dart';
 import 'package:camp/features/voice_copilot/domain/voice_conversation_model.dart';
 import 'package:camp/features/voice_copilot/presentation/screens/voice_assistant_screen.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Test fake for [VoiceChatRepository] allowing instantaneous async operations without disk I/O.

@@ -1,6 +1,6 @@
 import 'package:camp/features/bike_scan/presentation/screens/add_motorcycle_screen.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   testWidgets('AddMotorcycleScreen renders cards and components with correct text',

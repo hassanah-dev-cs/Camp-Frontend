@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// CAMP Skeuomorphic Design System — Color Palette & Shadows
 class AppColors {

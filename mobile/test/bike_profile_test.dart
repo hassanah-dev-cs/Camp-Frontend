@@ -5,8 +5,8 @@ import 'package:camp/features/garage/presentation/screens/bike_profile_screen.da
 import 'package:camp/features/garage/presentation/screens/garage_screen.dart';
 import 'package:camp/features/maintenance/controllers/post_ride_report_controller.dart';
 import 'package:camp/features/maintenance/domain/post_ride_report.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/fake_ride_report_repository.dart';

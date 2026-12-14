@@ -6,11 +6,11 @@ import 'package:camp/features/navigation/domain/geocoding_service.dart';
 import 'package:camp/features/navigation/domain/location_service.dart';
 import 'package:camp/features/navigation/domain/place_label_builder.dart';
 import 'package:camp/features/navigation/presentation/widgets/nav_search_bar.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'helpers/fake_geocoding_service.dart';
 import 'helpers/fake_location_service.dart';

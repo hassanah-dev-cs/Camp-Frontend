@@ -8,10 +8,10 @@ import 'package:camp/features/emergency_sos/presentation/widgets/alert_contacts_
 import 'package:camp/features/emergency_sos/presentation/widgets/emergency_contact_card.dart';
 import 'package:camp/features/emergency_sos/presentation/widgets/sos_hold_button.dart';
 import 'package:camp/features/navigation/domain/location_service.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 

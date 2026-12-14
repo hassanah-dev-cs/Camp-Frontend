@@ -8,9 +8,9 @@ import 'package:camp/features/mechanics/presentation/widgets/search_bar_widget.d
 import 'package:camp/features/navigation/controllers/navigation_controller.dart';
 import 'package:camp/features/navigation/domain/routing_service.dart';
 import 'package:camp/features/navigation/presentation/widgets/nav_turn_banner.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'helpers/fake_location_service.dart';
 import 'helpers/fake_routing_service.dart';

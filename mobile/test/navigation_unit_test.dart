@@ -6,6 +6,7 @@ import 'package:camp/features/maintenance/domain/post_ride_report.dart';
 import 'package:camp/features/navigation/controllers/navigation_controller.dart';
 import 'package:camp/features/navigation/domain/geocoding_service.dart';
 import 'package:camp/features/navigation/domain/location_service.dart';
+import 'package:camp/features/navigation/domain/places_poi_service.dart';
 import 'package:camp/features/navigation/domain/route_progress.dart';
 import 'package:camp/features/navigation/domain/routing_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1142,6 +1143,100 @@ void main() {
       await coordinator.reset();
     });
   });
+
+  group('POI Discovery Filter (NavFilterChips)', () {
+    test('toggles, switches, clears markers, and ignores stale in-flight responses', () async {
+      SharedPreferences.setMockInitialValues({});
+      final fuelCompleter = Completer<List<PoiMarker>>();
+      final restCompleter = Completer<List<PoiMarker>>();
+      final poiService = _PendingPoiService(
+        fuelCompleter: fuelCompleter,
+        restCompleter: restCompleter,
+      );
+      final locationService = FakeLocationService(
+        initialPosition: PositionData(
+          latitude: 31.5204,
+          longitude: 74.3587,
+          accuracy: 8.0,
+          timestamp: DateTime.utc(2026, 12, 14, 10, 0),
+        ),
+      );
+      final controller = NavigationController(
+        locationService: locationService,
+        routingService: FakeRoutingService(),
+        poiService: poiService,
+      );
+
+      await controller.checkLocationPermissionAndStart();
+
+      // Start slow fuel request, then switch immediately to restStop before fuel returns.
+      final fuelFuture = controller.togglePoiFilter(PoiType.fuel);
+      expect(controller.activePoiFilter, PoiType.fuel);
+
+      final restFuture = controller.togglePoiFilter(PoiType.restStop);
+      expect(controller.activePoiFilter, PoiType.restStop);
+
+      restCompleter.complete(const [
+        PoiMarker(
+          id: 'rest_1',
+          name: 'Daman-e-Koh Rest Area',
+          type: PoiType.restStop,
+          location: LatLng(33.739, 73.055),
+        ),
+      ]);
+      await restFuture;
+      expect(controller.poiMarkers.length, 1);
+      expect(controller.poiMarkers.first.id, 'rest_1');
+
+      // Stale fuel response arrives later and must be ignored.
+      fuelCompleter.complete(const [
+        PoiMarker(
+          id: 'fuel_stale',
+          name: 'Stale Pump',
+          type: PoiType.fuel,
+          location: LatLng(31.5, 74.3),
+        ),
+      ]);
+      await fuelFuture;
+      expect(controller.activePoiFilter, PoiType.restStop);
+      expect(controller.poiMarkers.length, 1);
+      expect(controller.poiMarkers.first.id, 'rest_1');
+
+      // Tapping the active filter again clears filter and markers.
+      await controller.togglePoiFilter(PoiType.restStop);
+      expect(controller.activePoiFilter, isNull);
+      expect(controller.poiMarkers, isEmpty);
+
+      controller.dispose();
+      locationService.dispose();
+    });
+
+    test('handles unavailable rider location gracefully without crashing', () async {
+      SharedPreferences.setMockInitialValues({});
+      final locationService = FakeLocationService(
+        serviceEnabled: false,
+        hasPermission: false,
+        nullInitialPosition: true,
+      );
+      final poiService = _PendingPoiService(
+        fuelCompleter: Completer<List<PoiMarker>>(),
+        restCompleter: Completer<List<PoiMarker>>(),
+      );
+      final controller = NavigationController(
+        locationService: locationService,
+        routingService: FakeRoutingService(),
+        poiService: poiService,
+      );
+
+      await controller.togglePoiFilter(PoiType.fuel);
+      expect(controller.activePoiFilter, PoiType.fuel);
+      expect(controller.poiMarkers, isEmpty);
+      expect(poiService.fuelCalls, 0);
+
+      controller.dispose();
+      locationService.dispose();
+    });
+  });
 }
 
 class _LastKnownOnlyLocationService extends FakeLocationService {
@@ -1193,4 +1288,26 @@ class _PendingRouteRoutingService extends FakeRoutingService {
     double? startRadiusMeters,
   }) =>
       routeCompleter.future;
+}
+
+class _PendingPoiService extends PlacesPoiService {
+  _PendingPoiService({
+    required this.fuelCompleter,
+    required this.restCompleter,
+  });
+
+  final Completer<List<PoiMarker>> fuelCompleter;
+  final Completer<List<PoiMarker>> restCompleter;
+  int fuelCalls = 0;
+
+  @override
+  Future<List<PoiMarker>> fetchFuelStations(LatLng center) {
+    fuelCalls++;
+    return fuelCompleter.future;
+  }
+
+  @override
+  Future<List<PoiMarker>> fetchRestStops(LatLng center) {
+    return restCompleter.future;
+  }
 }

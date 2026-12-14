@@ -40,9 +40,18 @@ const String kOverpassBaseUrl = 'https://overpass-api.de/api/interpreter';
 /// Service responsible for fetching Nearby Mechanics, Fuel stations, and Rest Stops.
 class PlacesPoiService {
   PlacesPoiService({http.Client? httpClient})
-      : _httpClient = httpClient ?? http.Client();
+      : _ownsHttpClient = httpClient == null,
+        _httpClient = httpClient ?? http.Client();
 
+  final bool _ownsHttpClient;
   final http.Client _httpClient;
+
+  /// Closes the underlying HTTP client when owned by this service.
+  void dispose() {
+    if (_ownsHttpClient) {
+      _httpClient.close();
+    }
+  }
 
   final Map<String, List<PoiMarker>> _fuelCache = {};
   final Map<String, List<PoiMarker>> _restStopCache = {};

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/widgets/camp_app_bar.dart';
 import '../../../../core/widgets/gps_live_pill.dart';

@@ -7,8 +7,8 @@ import 'package:camp/features/maintenance/domain/post_ride_report.dart';
 import 'package:camp/features/ride_history/presentation/screens/ride_history_screen.dart';
 import 'package:camp/features/ride_history/presentation/widgets/expedition_card_widget.dart';
 import 'package:camp/features/ride_history/presentation/widgets/season_summary_card_widget.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/fake_ride_report_repository.dart';

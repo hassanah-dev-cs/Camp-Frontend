@@ -9,8 +9,8 @@ import 'package:camp/features/emergency_sos/presentation/widgets/offline_medical
 import 'package:camp/features/garage/controllers/active_bike_controller.dart';
 import 'package:camp/features/garage/domain/bike_model.dart';
 import 'package:camp/features/settings/controllers/settings_controller.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 const testBikeWithPlate = Bike(
   id: 'bike-1',

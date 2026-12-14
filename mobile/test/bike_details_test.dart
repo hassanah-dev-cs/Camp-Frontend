@@ -2,8 +2,8 @@ import 'package:camp/core/widgets/distance_or_date_input.dart';
 import 'package:camp/features/bike_scan/controllers/bike_onboarding_controller.dart';
 import 'package:camp/features/bike_scan/presentation/screens/bike_details_screen.dart';
 import 'package:camp/features/garage/domain/bike_model.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   setUp(() {

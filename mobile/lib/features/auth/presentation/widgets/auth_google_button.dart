@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:material_ui/material_ui.dart';
 import '../theme/auth_colors.dart';
 
 /// Outlined "Continue with Google" button for authentication screens.

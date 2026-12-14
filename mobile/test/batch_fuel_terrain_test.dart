@@ -17,8 +17,8 @@ import 'package:camp/features/maintenance/controllers/post_ride_report_controlle
 import 'package:camp/features/maintenance/domain/post_ride_report.dart';
 import 'package:camp/features/maintenance/presentation/screens/post_ride_debrief_screen.dart';
 import 'package:camp/features/navigation/domain/location_service.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/fake_in_progress_ride_repository.dart';

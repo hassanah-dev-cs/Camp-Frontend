@@ -9,8 +9,8 @@ import 'package:camp/features/maintenance/presentation/screens/edit_trip_budget_
 import 'package:camp/features/maintenance/presentation/screens/finance_rig_health_screen.dart';
 import 'package:camp/features/maintenance/presentation/screens/maintenance_screen.dart';
 import 'package:camp/features/maintenance/presentation/widgets/delete_trip_dialog_widget.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   test('TripBudget calculations and models', () {

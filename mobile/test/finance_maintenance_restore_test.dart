@@ -13,8 +13,8 @@ import 'package:camp/features/maintenance/presentation/screens/add_maintenance_i
 import 'package:camp/features/maintenance/presentation/screens/finance_rig_health_screen.dart';
 import 'package:camp/features/maintenance/presentation/screens/service_schedule_screen.dart';
 import 'package:camp/features/maintenance/presentation/widgets/maintenance_list_widget.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/fake_ride_report_repository.dart';

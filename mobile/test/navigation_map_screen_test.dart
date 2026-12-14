@@ -19,10 +19,10 @@ import 'package:camp/features/navigation/presentation/widgets/nav_route_preview_
 import 'package:camp/features/navigation/presentation/widgets/nav_route_preview_sheet.dart';
 import 'package:camp/features/navigation/presentation/widgets/nav_speed_bubble.dart';
 import 'package:camp/features/navigation/presentation/widgets/nav_turn_banner.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'helpers/fake_geocoding_service.dart';
 import 'helpers/fake_location_service.dart';

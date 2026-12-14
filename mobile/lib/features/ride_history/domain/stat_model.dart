@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A single stat cell displayed in stat tile rows throughout Ride History.
 class Stat {

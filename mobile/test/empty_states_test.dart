@@ -13,9 +13,9 @@ import 'package:camp/features/navigation/controllers/navigation_controller.dart'
 import 'package:camp/features/navigation/presentation/screens/navigation_map_screen.dart';
 import 'package:camp/features/navigation/presentation/widgets/nav_location_sheet.dart';
 import 'package:camp/features/navigation/presentation/widgets/nav_search_bar.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/fake_geocoding_service.dart';

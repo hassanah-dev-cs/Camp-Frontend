@@ -14,9 +14,9 @@ import 'package:camp/features/garage/presentation/screens/garage_screen.dart';
 import 'package:camp/features/maintenance/presentation/screens/finance_rig_health_screen.dart';
 import 'package:camp/features/mechanics/presentation/screens/mechanics_home_screen.dart';
 import 'package:camp/features/navigation/presentation/screens/navigation_map_screen.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/fake_location_service.dart';
