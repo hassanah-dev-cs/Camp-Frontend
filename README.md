@@ -3,7 +3,7 @@
 [![Flutter](https://img.shields.io/badge/Flutter-02569B?logo=flutter&logoColor=white)](https://flutter.dev)
 [![Dart](https://img.shields.io/badge/Dart_%5E3.13.4-0175C2?logo=dart&logoColor=white)](https://dart.dev)
 [![Firebase](https://img.shields.io/badge/Firebase-FFCA28?logo=firebase&logoColor=black)](https://firebase.google.com)
-[![Tests](https://img.shields.io/badge/mobile%20tests-507%2B%20passing-22C55E)](mobile/test/)
+[![Tests](https://img.shields.io/badge/mobile%20tests-781%20passing-22C55E)](mobile/test/)
 [![Analyze](https://img.shields.io/badge/flutter%20analyze-0%20issues-22C55E)](mobile/analysis_options.yaml)
  
 A Flutter mobile app for adventure motorcyclists in Pakistan. CAMP keeps track of your bike, your service schedule, your fuel and your costs, and gives you an emergency card you can print and stick on your bike or helmet.
@@ -37,7 +37,7 @@ A Flutter mobile app for adventure motorcyclists in Pakistan. CAMP keeps track o
 | **Navigation and maps** | Route preview, speedometer, Google Maps hand-off | 🔧 Being rebuilt |
 | **Bike scanner** | Add a bike from a photo | 🔧 Sample suggestion only; recognition model planned |
 | **Weather** | Conditions with an API key; a clear "unavailable" state without one | 🔧 In progress |
-| **Accounts and cloud sync** | Firebase Auth, Firestore sync, shared mechanics directory | 🗓 Planned |
+| **Accounts and cloud sync** | Email/password sign-up, sign-in, reset email, per-account local data isolation, and offline-first Firestore sync | ✅ Working on configured Android builds |
 | **Voice copilot** | Control the app by voice command | 🗓 Planned |
  
 ---
@@ -123,7 +123,9 @@ flowchart TD
     CTRL --> REPO["Repository interfaces<br/>Profile, Bike, Mechanic, RideReport,<br/>Maintenance, Finance, Place, Settings"]
     REPO --> LOCAL["Local implementations"]
     LOCAL --> STORE[("LocalStore<br/>on-device")]
-    REPO -. "planned swap" .-> CLOUD["Firebase implementations<br/>(Auth, Firestore, Storage)"]
+    CTRL --> AUTH["Firebase Auth<br/>email/password sessions"]
+    LOCAL <--> SYNC["CloudSyncService<br/>offline-first merge and queued push"]
+    SYNC <--> CLOUD["Cloud Firestore<br/>users/{uid}/…"]
     CTRL --> SVC["Service interfaces"]
     SVC --> LOC["Location (GPS)"]
     SVC --> ROUTE["Routing"]
@@ -133,7 +135,7 @@ flowchart TD
     CTRL --> LOGIC["Pure logic<br/>(rule engine, fuel estimator,<br/>profile stats, QR payload, report builders)"]
 ```
  
-**Repository layer.** Screens never touch storage. Controllers receive repositories through an `AppRepositories` provider created in `main.dart`. Every model has a stable `id`, `createdAt` and `updatedAt`, and tolerant JSON so old data keeps loading. Moving to Firebase means writing new repository implementations, not changing screens.
+**Repository and sync layer.** Screens never touch storage. Controllers receive repositories through an `AppRepositories` provider created in `main.dart`. Every model has a stable `id`, `createdAt` and `updatedAt`, and tolerant JSON so old data keeps loading. `LocalStore` remains the immediate offline source of truth; `CloudSyncService` merges Firestore changes by `updatedAt` and pushes local changes in batches.
  
 **Feature module pattern.** Each feature under `mobile/lib/features/<name>/` has the same layers:
  
@@ -148,7 +150,7 @@ features/<name>/
  
 **Pure logic is separate and tested.** The rule engine, fuel estimator, tier and badge rules, QR payload builder and PDF report builders are plain Dart with unit tests.
  
-**Persistence.** `core/storage/local_store.dart` wraps `SharedPreferences` with an ordered write queue, a `flush()` that is called when the app goes to the background, and schema versioning. Only the data layer uses it.
+**Persistence and cloud sync.** `core/storage/local_store.dart` wraps `SharedPreferences` with an ordered write queue, a `flush()` that is called when the app goes to the background, schema versioning, and Firebase-UID key namespacing. Firestore sync covers the profile, settings, bikes, rides, finances, maintenance, service visits, saved places, mechanics, and bike extras. Device-only photo paths, caches, in-progress rides, recent places, voice conversations, and live GPS updates are not uploaded.
  
 **Navigation shell.** One bottom dock with six tabs, driven by a `CampTab` enum.
  
@@ -169,7 +171,9 @@ features/<name>/
 | Notifications | `flutter_local_notifications` |
 | Typography | Google Fonts: Manrope · Teko · Share Tech Mono |
 | UI design | Skeuomorphic clay design system (AppColors, AppTextStyles) |
-| Auth, database, storage | Firebase Auth · Cloud Firestore · Firebase Storage *(planned)* |
+| Authentication | Firebase Auth (email/password) |
+| Cloud database | Cloud Firestore through an offline-first `CloudSyncService` |
+| Photo cloud storage | Not implemented; photo paths stay on the device |
  
 ---
  
@@ -179,6 +183,16 @@ features/<name>/
 cd mobile
 flutter pub get
 flutter run
+```
+
+### Firebase setup
+
+Android is configured for the `com.camp.fyp` Firebase app through `mobile/android/app/google-services.json`. Before running on iOS, add the iOS app to the same Firebase project, place its generated `GoogleService-Info.plist` in `mobile/ios/Runner/`, and run `flutterfire configure` if platform options are required. Without valid platform configuration, CAMP shows an initialization error instead of continuing with a partially configured Firebase session.
+
+Deploy the included Firestore rules from the `firebase` directory after selecting the correct Firebase project:
+
+```bash
+firebase deploy --only firestore --config firebase/firebase.json
 ```
  
 Optional weather key (never commit keys):
@@ -205,14 +219,14 @@ The tests cover the rule engine, fuel estimator, profile stats and badges, PKR f
  
 | Area | Status |
 |---|---|
-| Garage, Mechanics, Finances, SOS, Emergency QR, Profile | ✅ Working on a physical Android 12 phone |
+| Garage, Mechanics, Finances, SOS, Emergency QR, Profile | ✅ Working on a physical Android phone |
 | Repository layer (all data behind interfaces) | ✅ Complete |
 | Currency in PKR; costs entered by the rider | ✅ Complete |
-| Flutter analyze | ✅ 0 issues |
-| Automated tests | ✅ 230+ passing |
-| Home, maintenance schedule, ride and settings screens | 🔧 In progress |
-| Navigation rebuild and ride tracker | 🔧 In progress |
-| Firebase Auth, Firestore sync, shared mechanics directory | 🗓 Planned |
+| Flutter analyze | ✅ 0 issues in the latest recorded verification |
+| Automated tests | ✅ 781 passing in the latest recorded verification |
+| Navigation and ride tracker | ✅ Implemented |
+| Firebase Auth and Firestore sync | ✅ Implemented for configured platforms |
+| Firebase Storage and shared mechanics directory | 🗓 Not implemented |
  
 ---
  
@@ -221,15 +235,17 @@ The tests cover the rule engine, fuel estimator, profile stats and badges, PKR f
 - Phone GPS only. There is no engine data, so no RPM or live diagnostics.
 - Background tracking can be stopped by aggressive battery savers on some phones (for example Xiaomi). Set the app's battery saver to "No restrictions".
 - Routing needs an internet connection.
-- Data is stored on the device until the Firebase phase.
+- Firestore sync requires Firebase Authentication and network access; local changes remain queued when offline and sync when connectivity returns.
+- iOS requires its own Firebase configuration file (`GoogleService-Info.plist`); it is not included in this repository.
+- Firebase Storage is not integrated. Profile, bike, and mechanic photos remain device-local and are deliberately excluded from Firestore sync.
 ---
  
 ## Roadmap
  
-1. Finish the screen fixes (Home, service schedule, ride and settings screens).
-2. Rebuild navigation around one ride tracker, with fuel averages per speed band.
-3. Firebase: sign-in, cloud sync of profile, bikes, maintenance and expenses, a shared mechanics directory, photo storage.
-4. Voice commands and a bike recognition model.
+1. Configure and test Firebase on iOS.
+2. Add Firebase Storage for opt-in photo backup.
+3. Add a shared, moderated mechanics directory.
+4. Add voice commands and a bike-recognition model.
 5. Future work: elevation-aware fuel and wear estimates.
 ---
  
